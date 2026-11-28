@@ -261,3 +261,34 @@ export function endOfDayWeeks(items: { date: Date; centre: string; amount: numbe
   }
   return [...weeks.values()].sort((a, b) => b.weekStart.getTime() - a.weekStart.getTime());
 }
+
+// Payroll: per person per Monday–Sunday week, days worked (distinct days on a daily
+// report, $0 days included) and their own sales. Pay = dailyBase × days + commission% × sales.
+export const DAILY_BASE_OPTIONS = [100, 150, 200] as const;
+export const COMMISSION_OPTIONS = [10, 15, 20, 25, 30] as const;
+
+export type WeekWork = { days: number; sales: number };
+
+export function weeklyWork(
+  sales: { employeeId: string; date: Date; amount: number }[],
+  weekStarts: Date[]
+): Record<string, Record<string, WeekWork>> {
+  const keys = new Set(weekStarts.map(isoDay));
+  const dayKeys: Record<string, Record<string, Set<string>>> = {};
+  const out: Record<string, Record<string, WeekWork>> = {};
+  for (const s of sales) {
+    const week = isoDay(addDaysUTC(s.date, -((s.date.getUTCDay() + 6) % 7)));
+    if (!keys.has(week)) continue;
+    const w = ((out[s.employeeId] ??= {})[week] ??= { days: 0, sales: 0 });
+    const days = ((dayKeys[s.employeeId] ??= {})[week] ??= new Set());
+    w.sales += s.amount;
+    days.add(isoDay(s.date));
+    w.days = days.size;
+  }
+  return out;
+}
+
+export function weeklyPay(work: WeekWork | undefined, dailyBase: number | null, commissionPct: number | null) {
+  if (!work || dailyBase === null || commissionPct === null) return null;
+  return dailyBase * work.days + (commissionPct / 100) * work.sales;
+}

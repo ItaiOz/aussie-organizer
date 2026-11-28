@@ -1,0 +1,337 @@
+"use client";
+import { useEffect, useState, useTransition } from "react";
+import { toast } from "sonner";
+import { Check, Circle, CircleAlert, CircleCheck, Pencil, X } from "lucide-react";
+import { Tip } from "@/components/tip";
+import { money } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { COMMISSION_OPTIONS, DAILY_BASE_OPTIONS, weeklyPay, type WeekWork } from "@/lib/metrics";
+import { setPaid, updateRates } from "./actions";
+
+export type PayrollWeek = { key: string; label: string; future: boolean; current: boolean };
+export type PayrollPerson = {
+  id: string;
+  name: string;
+  dailyBase: number | null;
+  commissionPct: number | null;
+  work: Record<string, WeekWork>;
+  paid: Record<string, { amount: number; paidAt: string }>;
+};
+
+const fmtDay = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
+const select = "h-7 rounded-md border border-zinc-300 bg-white px-1 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-400";
+const cell = "px-2 py-2 text-right tabular-nums whitespace-nowrap";
+const weekEdge = "border-l border-zinc-200";
+const daysCell = "px-1 py-2 text-center tabular-nums whitespace-nowrap";
+// One colour per sub-column, the same in every week: a stronger shade for the header, a light tint below
+const COL = {
+  days: { head: "bg-slate-200 text-slate-800", cell: "bg-slate-50" },
+  sales: { head: "bg-blue-100 text-blue-800", cell: "bg-blue-50/60" },
+  total: { head: "bg-emerald-100 text-emerald-800", cell: "bg-emerald-50/60" },
+  paid: { head: "bg-amber-100 text-amber-800", cell: "bg-amber-50/60" },
+} as const;
+// Title row: dark band; this week blue, season total violet
+const titleBand = "bg-zinc-300 text-zinc-800";
+const ratePill = "inline-block rounded bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-700";
+const iconButton = "rounded-md p-1";
+
+function PaidButton({
+  personId,
+  week,
+  pay,
+  paid,
+}: {
+  personId: string;
+  week: string;
+  pay: number | null;
+  paid?: { amount: number; paidAt: string };
+}) {
+  const [pending, start] = useTransition();
+  if (!paid && (pay === null || pay <= 0)) return <span className="inline-block w-4" />;
+  const changed = paid && pay !== null && Math.abs(paid.amount - pay) > 0.005;
+  const toggle = () =>
+    start(async () => {
+      const res = await setPaid(personId, week, !paid);
+      if (!res.ok) toast.error(res.error);
+      else toast.success(paid ? "Marked as not paid" : "Marked as paid");
+    });
+  const icon = paid ? (
+    changed ? (
+      <CircleAlert className="h-4 w-4 text-amber-600" />
+    ) : (
+      <CircleCheck className="h-4 w-4 text-emerald-600" />
+    )
+  ) : (
+    <Circle className="h-4 w-4 text-zinc-300 hover:text-zinc-500" />
+  );
+  const button = (
+    <button
+      type="button"
+      onClick={toggle}
+      disabled={pending}
+      aria-label={paid ? "Paid: click to mark as not paid" : "Mark as paid"}
+      className={cn("inline-flex align-middle", pending && "opacity-40")}
+    >
+      {icon}
+    </button>
+  );
+  if (!paid) return button;
+  return (
+    <Tip
+      content={
+        changed
+          ? `Paid ${money(paid.amount)} on ${fmtDay(paid.paidAt)}, but the pay is now ${money(pay ?? 0)}. Click to unmark, then mark again to save the new amount.`
+          : `Paid ${money(paid.amount)} on ${fmtDay(paid.paidAt)}. Click to mark as not paid.`
+      }
+    >
+      {button}
+    </Tip>
+  );
+}
+
+export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: PayrollPerson[] }) {
+  type Rates = { dailyBase: number | null; commissionPct: number | null };
+  // Saved rates are locked; a row becomes editable only after its edit button is clicked, and saves on the tick.
+  const [rates, setRates] = useState<Record<string, Rates>>(() =>
+    Object.fromEntries(people.map((p) => [p.id, { dailyBase: p.dailyBase, commissionPct: p.commissionPct }]))
+  );
+  const [drafts, setDrafts] = useState<Record<string, Rates>>({});
+  const [saving, startSave] = useTransition();
+
+  // Only one row is edited at a time; opening another row cancels the first
+  const startEdit = (id: string) => setDrafts({ [id]: rates[id] });
+  const cancelEdit = () => setDrafts({});
+
+  // Cancel the edit on Esc, or on a click/tap anywhere outside the row being edited.
+  // (Not on blur: Safari doesn't focus a tapped button, so blur would cancel before the tick saves.)
+  const editingId = Object.keys(drafts)[0];
+  useEffect(() => {
+    if (!editingId) return;
+    const onPointer = (e: PointerEvent) => {
+      const row = (e.target as Element | null)?.closest?.("[data-payroll-row]");
+      if (row?.getAttribute("data-payroll-row") !== editingId) cancelEdit();
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancelEdit();
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [editingId]);
+  const changeDraft = (id: string, field: keyof Rates, raw: string) =>
+    setDrafts((d) => ({ ...d, [id]: { ...d[id], [field]: raw === "" ? null : Number(raw) } }));
+  const save = (id: string) => {
+    const next = drafts[id];
+    startSave(async () => {
+      const res = await updateRates(id, next.dailyBase, next.commissionPct);
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      setRates((r) => ({ ...r, [id]: next }));
+      setDrafts((d) => {
+        const rest = { ...d };
+        delete rest[id];
+        return rest;
+      });
+      toast.success("Rates saved");
+    });
+  };
+
+  // While editing, pay previews the draft rates
+  const ratesOf = (id: string) => drafts[id] ?? rates[id];
+  const payOf = (p: PayrollPerson, week: string) =>
+    weeklyPay(p.work[week], ratesOf(p.id).dailyBase, ratesOf(p.id).commissionPct);
+
+  const totals = weeks.map((w) => ({
+    days: people.reduce((t, p) => t + (p.work[w.key]?.days ?? 0), 0),
+    sales: people.reduce((t, p) => t + (p.work[w.key]?.sales ?? 0), 0),
+    pay: people.reduce((t, p) => t + (payOf(p, w.key) ?? 0), 0),
+    payable: people.filter((p) => (payOf(p, w.key) ?? 0) > 0).length,
+    paidCount: people.filter((p) => (payOf(p, w.key) ?? 0) > 0 && p.paid[w.key]).length,
+  }));
+  const seasonOf = (p: PayrollPerson) => ({
+    days: weeks.reduce((t, w) => t + (p.work[w.key]?.days ?? 0), 0),
+    sales: weeks.reduce((t, w) => t + (p.work[w.key]?.sales ?? 0), 0),
+    pay: weeks.reduce((t, w) => t + (payOf(p, w.key) ?? 0), 0),
+  });
+  const grand = totals.reduce((g, t) => ({ days: g.days + t.days, sales: g.sales + t.sales, pay: g.pay + t.pay }), {
+    days: 0,
+    sales: 0,
+    pay: 0,
+  });
+
+  const head = "px-3 py-2 text-xs font-medium uppercase tracking-wide text-zinc-500 whitespace-nowrap";
+  const dash = <span className="text-zinc-300">—</span>;
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="min-w-max border-collapse text-sm">
+        <thead>
+          <tr className="border-b border-zinc-200">
+            <th rowSpan={2} className={cn(head, titleBand, "sticky left-0 z-10 px-2 shadow-[1px_0_0_0_#a1a1aa] text-center")}>
+              Name
+            </th>
+            <th rowSpan={2} className={cn(head, titleBand, "px-2 text-center")} title="Daily base · commission">
+              Rates
+            </th>
+            {weeks.map((w) => (
+              <th
+                key={w.key}
+                colSpan={4}
+                className={cn(head, "border-l border-zinc-400 text-center font-semibold", w.current ? "bg-slate-500 text-white" : titleBand)}
+              >
+                {w.label}
+                {w.current && <span className="ml-1 normal-case tracking-normal text-slate-100">(this week)</span>}
+              </th>
+            ))}
+            <th colSpan={3} className={cn(head, "border-l border-zinc-400 bg-violet-700 text-center font-semibold text-white")}>
+              Season total
+            </th>
+          </tr>
+          <tr className="border-b border-zinc-200">
+            {weeks.map((w) => (
+              <SubHeads key={w.key} withPaid />
+            ))}
+            <SubHeads />
+          </tr>
+        </thead>
+        <tbody>
+          {people.map((p) => {
+            const season = seasonOf(p);
+            const editing = p.id in drafts;
+            return (
+              <tr key={p.id} data-payroll-row={p.id} className="border-b border-zinc-100 hover:bg-zinc-50">
+                <td className="sticky left-0 z-10 shadow-[1px_0_0_0_#e4e4e7] bg-white px-2 py-2 font-medium whitespace-nowrap">{p.name}</td>
+                <td className="px-2 py-2 whitespace-nowrap">
+                  <div className="flex items-center gap-1">
+                    {editing ? (
+                      <>
+                        <select
+                          aria-label={`Daily base for ${p.name}`}
+                          className={select}
+                          value={ratesOf(p.id).dailyBase ?? ""}
+                          onChange={(e) => changeDraft(p.id, "dailyBase", e.target.value)}
+                        >
+                          <option value="">—</option>
+                          {DAILY_BASE_OPTIONS.map((v) => (
+                            <option key={v} value={v}>
+                              ${v}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label={`Commission for ${p.name}`}
+                          className={select}
+                          value={ratesOf(p.id).commissionPct ?? ""}
+                          onChange={(e) => changeDraft(p.id, "commissionPct", e.target.value)}
+                        >
+                          <option value="">—</option>
+                          {COMMISSION_OPTIONS.map((v) => (
+                            <option key={v} value={v}>
+                              {v}%
+                            </option>
+                          ))}
+                        </select>
+                      </>
+                    ) : (
+                      <>
+                        {rates[p.id].dailyBase === null ? dash : <span className={ratePill}>${rates[p.id].dailyBase}</span>}
+                        {rates[p.id].commissionPct === null ? (
+                          dash
+                        ) : (
+                          <span className={ratePill}>{rates[p.id].commissionPct}%</span>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => (editing ? save(p.id) : startEdit(p.id))}
+                      disabled={editing && saving}
+                      aria-label={editing ? `Save rates for ${p.name}` : `Edit rates for ${p.name}`}
+                      className={cn(
+                        iconButton,
+                        editing
+                          ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                      )}
+                    >
+                      {editing ? <Check className="h-4 w-4" /> : <Pencil className="h-3.5 w-3.5" />}
+                    </button>
+                    {editing && (
+                      <button
+                        type="button"
+                        onClick={cancelEdit}
+                        aria-label={`Cancel editing rates for ${p.name}`}
+                        className={cn(iconButton, "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700")}
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </td>
+                {weeks.map((w) => {
+                  const work = p.work[w.key];
+                  const pay = payOf(p, w.key);
+                  return (
+                    <WeekCells key={w.key}>
+                      <td className={cn(daysCell, weekEdge, COL.days.cell)}>{work ? work.days : dash}</td>
+                      <td className={cn(cell, COL.sales.cell)}>{work ? money(work.sales) : dash}</td>
+                      <td className={cn(cell, COL.total.cell, "font-medium text-emerald-700")}>{pay === null ? dash : money(pay)}</td>
+                      <td className={cn("px-2 py-2 text-center", p.paid[w.key] ? "bg-emerald-100" : COL.paid.cell)}>
+                        {!w.future && <PaidButton personId={p.id} week={w.key} pay={pay} paid={p.paid[w.key]} />}
+                      </td>
+                    </WeekCells>
+                  );
+                })}
+                <td className={cn(daysCell, weekEdge, COL.days.cell)}>{season.days || dash}</td>
+                <td className={cn(cell, COL.sales.cell)}>{season.sales ? money(season.sales) : dash}</td>
+                <td className={cn(cell, COL.total.cell, "font-semibold text-emerald-700")}>{season.pay ? money(season.pay) : dash}</td>
+              </tr>
+            );
+          })}
+          <tr className="border-t-2 border-zinc-300 bg-zinc-100 font-semibold">
+            <td className="sticky left-0 z-10 shadow-[1px_0_0_0_#e4e4e7] bg-zinc-100 px-2 py-2">Total</td>
+            <td />
+            {totals.map((t, i) => (
+              <WeekCells key={weeks[i].key}>
+                <td className={cn(daysCell, weekEdge)}>{t.days || dash}</td>
+                <td className={cell}>{t.sales ? money(t.sales) : dash}</td>
+                <td className={cn(cell, "text-emerald-700")}>{t.pay ? money(t.pay) : dash}</td>
+                <td
+                  className={cn(
+                    "px-2 py-2 text-center text-xs font-medium whitespace-nowrap",
+                    t.payable && t.paidCount === t.payable ? "bg-emerald-100 text-emerald-700" : "text-zinc-500"
+                  )}
+                >
+                  {t.payable ? `${t.paidCount} of ${t.payable}` : dash}
+                </td>
+              </WeekCells>
+            ))}
+            <td className={cn(daysCell, weekEdge)}>{grand.days || dash}</td>
+            <td className={cell}>{grand.sales ? money(grand.sales) : dash}</td>
+            <td className={cn(cell, "text-emerald-700")}>{grand.pay ? money(grand.pay) : dash}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SubHeads({ withPaid = false }: { withPaid?: boolean }) {
+  const sub = "px-2 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap";
+  return (
+    <>
+      <th className={cn(sub, weekEdge, COL.days.head, "px-1")}>Days</th>
+      <th className={cn(sub, COL.sales.head)}>Sales</th>
+      <th className={cn(sub, COL.total.head)}>Total</th>
+      {withPaid && <th className={cn(sub, COL.paid.head)}>Paid</th>}
+    </>
+  );
+}
+
+function WeekCells({ children }: { children: React.ReactNode }) {
+  return <>{children}</>;
+}

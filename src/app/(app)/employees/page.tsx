@@ -161,6 +161,7 @@ export default async function EmployeesPage() {
             </CardHeader>
             <CardContent className="mt-auto">
               <RankedBarChart
+                people
                 kind="money"
                 color="blue"
                 label="Year to date"
@@ -175,6 +176,7 @@ export default async function EmployeesPage() {
             </CardHeader>
             <CardContent className="mt-auto">
               <RankedBarChart
+                people
                 kind="percent"
                 color="orange"
                 label="Share of sales"

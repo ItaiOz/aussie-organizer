@@ -108,20 +108,45 @@ function WrappedTick({
   );
 }
 
+// Names shown vertically under the bars (used for people, where many labels sit side by side)
+function VerticalTick({ x, y, payload }: { x?: number; y?: number; payload?: { value: string } }) {
+  const ty = (y ?? 0) + 6;
+  return (
+    <text x={x} y={ty} transform={`rotate(-90 ${x} ${ty})`} textAnchor="end" dominantBaseline="central" fontSize={11} fill="#52525b">
+      {payload?.value}
+    </text>
+  );
+}
+
 export function RankedBarChart({
   data,
   kind,
   label,
   color,
+  people = false,
 }: {
   data: Row[];
   kind: "money" | "percent";
   label: string;
   color: keyof typeof COLORS;
+  // People mode: first names only (full name if two share a first name), shown vertically
+  people?: boolean;
 }) {
-  const rows = data
+  const sorted = data
     .filter((d) => d.value > 0)
     .sort((a, b) => b.value - a.value);
+  const firstCount = new Map<string, number>();
+  for (const d of sorted) {
+    const first = d.name.split(" ")[0];
+    firstCount.set(first, (firstCount.get(first) ?? 0) + 1);
+  }
+  const shortName = (name: string) => {
+    const first = name.split(" ")[0];
+    return people && firstCount.get(first) === 1 ? first : name;
+  };
+  const rows = sorted.map((d) => ({ ...d, name: shortName(d.name), fullName: d.name }));
+  const fullNameOf = (short: string) => rows.find((r) => r.name === short)?.fullName ?? short;
+  const longest = Math.max(...rows.map((r) => r.name.length), 1);
   const phone = usePhone();
   if (rows.length === 0)
     return <p className="text-sm text-zinc-500">Nothing to show yet.</p>;
@@ -129,6 +154,7 @@ export function RankedBarChart({
     <Tooltip
       cursor={{ fill: "#f4f4f5" }}
       contentStyle={{ borderRadius: 8, border: "1px solid #e4e4e7", fontSize: 12 }}
+      labelFormatter={(l) => fullNameOf(String(l))}
       formatter={(v) => [fmt(kind, Number(v)), label]}
     />
   );
@@ -177,8 +203,8 @@ export function RankedBarChart({
           <XAxis
             dataKey="name"
             interval={0}
-            height={54}
-            tick={<WrappedTick />}
+            height={people ? Math.ceil(longest * 6.5) + 14 : 54}
+            tick={people ? <VerticalTick /> : <WrappedTick />}
             axisLine={false}
             tickLine={false}
           />
