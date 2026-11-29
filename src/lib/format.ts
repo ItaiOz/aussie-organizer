@@ -40,7 +40,12 @@ export function dateOnlyUTC(s: string) {
 // Today's calendar date where the business runs (Queensland), as UTC midnight
 // to match how sale dates are stored.
 export function businessTodayUTC() {
-  return dateOnlyUTC(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(new Date()));
+  return businessDateUTC(new Date());
+}
+
+// The Brisbane calendar date of a moment in time, as UTC midnight.
+export function businessDateUTC(at: Date) {
+  return dateOnlyUTC(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(at));
 }
 
 // Current hour (0-23) in Brisbane.

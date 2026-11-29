@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader, PageBody } from "@/components/page-header";
-import { money, businessTodayUTC, businessHour } from "@/lib/format";
+import { money, businessTodayUTC, businessHour, businessDateUTC } from "@/lib/format";
 import { seasonStart, seasonEnd, addDaysUTC, weekdayLabel, DAY_MS } from "@/lib/season";
 import { SalesChart } from "./sales-chart";
 import { Kpi } from "@/components/kpi";
@@ -51,7 +51,7 @@ export default async function DashboardPage() {
   const seasonTo = seasonEnd() < bizToday ? seasonEnd() : bizToday;
   const last30 = addDaysUTC(bizToday, -29); // 30 days including today
 
-  const [compareSales, allSales30, centers, seasonSales, weekSellerSales, salesToDate, expensesToDate, bookedCentres, todayReports, reportExpenses] = await Promise.all([
+  const [compareSales, allSales30, centers, seasonSales, weekSellerSales, salesToDate, expensesToDate, bookedCentres, todayReports, reportExpenses, paidSalaries] = await Promise.all([
     prisma.dailySale.findMany({
       where: { date: { gte: lastWeekStart, lte: bizToday } },
       select: { date: true, cashAmount: true, cardAmount: true, refundAmount: true },
@@ -106,6 +106,11 @@ export default async function DashboardPage() {
       where: { dailySale: { date: { lte: bizToday } } },
       select: { amount: true, dailySale: { select: { date: true } } },
     }),
+    // Salaries marked paid on Weekly payroll, counted on the day they were marked paid
+    prisma.weeklyPayroll.findMany({
+      where: { status: "paid" },
+      select: { totalAmount: true, paidAt: true, updatedAt: true },
+    }),
   ]);
 
   // Daily reports: which booked centres haven't reported (today counts from 6pm Brisbane)
@@ -132,6 +137,10 @@ export default async function DashboardPage() {
   for (const e of reportExpenses) {
     const d = isoDay(e.dailySale.date);
     expensesByDay.set(d, (expensesByDay.get(d) ?? 0) + e.amount);
+  }
+  for (const s of paidSalaries) {
+    const d = isoDay(businessDateUTC(s.paidAt ?? s.updatedAt));
+    expensesByDay.set(d, (expensesByDay.get(d) ?? 0) + s.totalAmount);
   }
   let cumSales = 0;
   let cumExpenses = 0;

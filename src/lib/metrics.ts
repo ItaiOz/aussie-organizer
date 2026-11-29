@@ -267,28 +267,63 @@ export function endOfDayWeeks(items: { date: Date; centre: string; amount: numbe
 export const DAILY_BASE_OPTIONS = [100, 150, 200] as const;
 export const COMMISSION_OPTIONS = [10, 15, 20, 25, 30] as const;
 
-export type WeekWork = { days: number; sales: number };
+// A day where the person's own sales stay under LOW_DAY_SALES pays their daily base only
+// (no commission for that day).
+export const LOW_DAY_SALES = 500;
+
+// lowDays / lowSales: the days under LOW_DAY_SALES and what was sold on them
+export type WeekWork = { days: number; sales: number; lowDays: number; lowSales: number };
 
 export function weeklyWork(
   sales: { employeeId: string; date: Date; amount: number }[],
   weekStarts: Date[]
 ): Record<string, Record<string, WeekWork>> {
   const keys = new Set(weekStarts.map(isoDay));
-  const dayKeys: Record<string, Record<string, Set<string>>> = {};
-  const out: Record<string, Record<string, WeekWork>> = {};
+  // Sum each person's sales per day first (they may appear on more than one report a day)
+  const perDay: Record<string, Record<string, Map<string, number>>> = {};
   for (const s of sales) {
     const week = isoDay(addDaysUTC(s.date, -((s.date.getUTCDay() + 6) % 7)));
     if (!keys.has(week)) continue;
-    const w = ((out[s.employeeId] ??= {})[week] ??= { days: 0, sales: 0 });
-    const days = ((dayKeys[s.employeeId] ??= {})[week] ??= new Set());
-    w.sales += s.amount;
-    days.add(isoDay(s.date));
-    w.days = days.size;
+    const days = ((perDay[s.employeeId] ??= {})[week] ??= new Map());
+    days.set(isoDay(s.date), (days.get(isoDay(s.date)) ?? 0) + s.amount);
   }
+  const out: Record<string, Record<string, WeekWork>> = {};
+  for (const [id, weeks] of Object.entries(perDay))
+    for (const [week, days] of Object.entries(weeks)) {
+      const w: WeekWork = { days: days.size, sales: 0, lowDays: 0, lowSales: 0 };
+      for (const amount of days.values()) {
+        w.sales += amount;
+        if (amount < LOW_DAY_SALES) {
+          w.lowDays += 1;
+          w.lowSales += amount;
+        }
+      }
+      (out[id] ??= {})[week] = w;
+    }
   return out;
 }
 
-export function weeklyPay(work: WeekWork | undefined, dailyBase: number | null, commissionPct: number | null) {
+// Split of a week's pay; null when the rates aren't set or nothing was worked
+export function weeklyPayParts(work: WeekWork | undefined, dailyBase: number | null, commissionPct: number | null) {
   if (!work || dailyBase === null || commissionPct === null) return null;
-  return dailyBase * work.days + (commissionPct / 100) * work.sales;
+  return {
+    base: dailyBase * (work.days - work.lowDays),
+    commission: (commissionPct / 100) * (work.sales - work.lowSales),
+    lowDayPay: dailyBase * work.lowDays,
+  };
+}
+
+export const ACCOMMODATION_MIN = 0;
+export const ACCOMMODATION_MAX = 200;
+
+// Accommodation is a weekly amount, taken off only in weeks the person worked.
+export function weeklyPay(
+  work: WeekWork | undefined,
+  dailyBase: number | null,
+  commissionPct: number | null,
+  accommodation: number | null = null
+) {
+  const parts = weeklyPayParts(work, dailyBase, commissionPct);
+  if (!parts) return null;
+  return parts.base + parts.commission + parts.lowDayPay - (accommodation ?? 0);
 }

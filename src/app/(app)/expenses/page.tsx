@@ -14,6 +14,7 @@ import { RankedBarChart } from "@/components/ranked-bar-chart";
 import { Tip } from "@/components/tip";
 import { SortableTable, type SortColumn } from "@/components/sortable-table";
 import { endOfDayExpenseLines } from "./end-of-day";
+import { salaryExpenseLines } from "./salaries";
 
 export const dynamic = "force-dynamic";
 
@@ -32,8 +33,9 @@ type ExpenseRow = {
   paidBy: string;
   datePaid: Date;
   notes: string | null;
-  // Calculated weekly line from daily reports: read-only here
+  // Calculated line (end-of-day expenses, paid salaries): read-only here, autoTip says where it comes from
   auto?: boolean;
+  autoTip?: string;
 };
 
 function ExpenseTable({ rows, showCategory }: { rows: ExpenseRow[]; showCategory: boolean }) {
@@ -71,7 +73,7 @@ function ExpenseTable({ rows, showCategory }: { rows: ExpenseRow[]; showCategory
                 <TableCell className="text-zinc-500 text-sm">{e.notes ?? "—"}</TableCell>
                 <TableCell className="whitespace-nowrap">
                   {e.auto ? (
-                    <Tip content="Calculated every week from the expenses staff enter on their daily reports. To change it, edit the expense on that day's report.">
+                    <Tip content={e.autoTip ?? "Calculated automatically."}>
                       <span className="text-xs text-zinc-400">Auto</span>
                     </Tip>
                   ) : (
@@ -101,15 +103,16 @@ function ExpenseTable({ rows, showCategory }: { rows: ExpenseRow[]; showCategory
 }
 
 export default async function ExpensesPage() {
-  const [manualExpenses, salesAgg, endOfDay] = await Promise.all([
+  const [manualExpenses, salesAgg, endOfDay, salaries] = await Promise.all([
     prisma.expense.findMany({
       orderBy: [{ datePaid: "desc" }, { createdAt: "desc" }],
     }),
     prisma.dailySale.aggregate({ _sum: { cashAmount: true, cardAmount: true } }),
     endOfDayExpenseLines(),
+    salaryExpenseLines(),
   ]);
-  // Expenses entered here plus the weekly end-of-day lines from daily reports, newest first
-  const expenses: ExpenseRow[] = [...manualExpenses, ...endOfDay].sort(
+  // Expenses entered here, the weekly end-of-day lines from daily reports, and salaries marked paid; newest first
+  const expenses: ExpenseRow[] = [...manualExpenses, ...endOfDay, ...salaries].sort(
     (a, b) => b.datePaid.getTime() - a.datePaid.getTime()
   );
   // Gross income = all sales before refunds (cash + credit), all time

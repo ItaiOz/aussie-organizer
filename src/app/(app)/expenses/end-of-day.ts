@@ -12,6 +12,7 @@ export type EndOfDayLine = {
   datePaid: Date;
   notes: string;
   auto: true;
+  autoTip: string;
 };
 
 // One read-only expense line per week from the expenses staff enter on daily reports.
@@ -32,5 +33,7 @@ export async function endOfDayExpenseLines(): Promise<EndOfDayLine[]> {
     datePaid: w.weekEnd,
     notes: w.byCentre.map((c) => `${c.centre} ${money(c.amount)}`).join(" · "),
     auto: true,
+    autoTip:
+      "Calculated every week from the expenses staff enter on their daily reports. To change it, edit the expense on that day's report.",
   }));
 }

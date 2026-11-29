@@ -48,9 +48,10 @@ model Employee {
   // Work period: first and last day they're expected to work (calendar dates, UTC midnight)
   startDate           DateTime?
   endDate             DateTime?
-  // Payroll rates: weekly pay = dailyBase × days worked + commissionPct% × own sales
+  // Payroll rates: weekly pay = dailyBase × days worked + commissionPct% × own sales − accommodation
   dailyBase           Int?
   commissionPct       Int?
+  accommodation       Int?     // weekly, deducted in weeks they worked (0–200)
   apartmentAssignments ApartmentAssignment[]
   employeeSales       EmployeeSale[]
   payrolls            WeeklyPayroll[]

@@ -3,6 +3,7 @@ import { format } from "date-fns";
 import { auth } from "../../../../../auth";
 import { prisma } from "@/lib/prisma";
 import { endOfDayExpenseLines } from "../end-of-day";
+import { salaryExpenseLines } from "../salaries";
 
 export const dynamic = "force-dynamic";
 
@@ -11,12 +12,13 @@ export async function GET() {
   const role = (session?.user as { role?: string } | undefined)?.role;
   if (!session?.user || role === "staff") return new Response("Unauthorized", { status: 401 });
 
-  // Same rows as the Expenses page: entered expenses plus the weekly end-of-day lines
-  const [manual, endOfDay] = await Promise.all([
+  // Same rows as the Expenses page: entered expenses, weekly end-of-day lines, salaries marked paid
+  const [manual, endOfDay, salaries] = await Promise.all([
     prisma.expense.findMany({ orderBy: [{ datePaid: "desc" }, { createdAt: "desc" }] }),
     endOfDayExpenseLines(),
+    salaryExpenseLines(),
   ]);
-  const expenses = [...manual, ...endOfDay].sort((a, b) => b.datePaid.getTime() - a.datePaid.getTime());
+  const expenses = [...manual, ...endOfDay, ...salaries].sort((a, b) => b.datePaid.getTime() - a.datePaid.getTime());
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Expenses", { views: [{ state: "frozen", ySplit: 1 }] });

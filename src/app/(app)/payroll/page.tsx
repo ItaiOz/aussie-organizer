@@ -51,6 +51,7 @@ export default async function PayrollPage() {
     name: e.fullName,
     dailyBase: e.dailyBase,
     commissionPct: e.commissionPct,
+    accommodation: e.accommodation,
     work: work[e.id] ?? {},
     paid: paidBy[e.id] ?? {},
   }));
@@ -59,7 +60,7 @@ export default async function PayrollPage() {
     <>
       <PageHeader
         title="Weekly payroll"
-        description="Pay = daily base × days worked + commission % × own sales, per Monday–Sunday week"
+        description="Pay = daily base × days worked + commission % × own sales − accommodation, per Monday–Sunday week. A day under $500 in own sales pays the daily base only."
       />
       <PageBody>
         <Card>
@@ -68,8 +69,11 @@ export default async function PayrollPage() {
           </CardContent>
         </Card>
         <p className="mt-3 text-xs text-zinc-500">
-          Days worked are days on a daily report ($0 days included). Changing a rate saves straight away. Click the circle
-          next to a week&apos;s pay to mark it paid.
+          Days worked are days on a daily report ($0 days included). A day where the person sold under $500 pays their
+          daily base only, with no commission; those weeks show the Total underlined, tap it for the breakdown.
+          Accommodation is taken off once a week, only in weeks the person worked. Click the pencil to change a person&apos;s rates, then the tick to save. Click the
+          circle next to a week&apos;s pay to mark it paid: it&apos;s added to Expenses under Salaries, and removed
+          again if you unmark it.
         </p>
       </PageBody>
     </>

@@ -1,11 +1,20 @@
 "use client";
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Check, Circle, CircleAlert, CircleCheck, Pencil, X } from "lucide-react";
+import { Check, Circle, CircleAlert, CircleCheck, House, Pencil, X } from "lucide-react";
 import { Tip } from "@/components/tip";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { COMMISSION_OPTIONS, DAILY_BASE_OPTIONS, weeklyPay, type WeekWork } from "@/lib/metrics";
+import {
+  ACCOMMODATION_MAX,
+  ACCOMMODATION_MIN,
+  COMMISSION_OPTIONS,
+  DAILY_BASE_OPTIONS,
+  LOW_DAY_SALES,
+  weeklyPay,
+  weeklyPayParts,
+  type WeekWork,
+} from "@/lib/metrics";
 import { setPaid, updateRates } from "./actions";
 
 export type PayrollWeek = { key: string; label: string; future: boolean; current: boolean };
@@ -14,10 +23,14 @@ export type PayrollPerson = {
   name: string;
   dailyBase: number | null;
   commissionPct: number | null;
+  accommodation: number | null;
   work: Record<string, WeekWork>;
   paid: Record<string, { amount: number; paidAt: string }>;
 };
 
+// Table cells show whole dollars (rounded); tooltips keep the cents
+const WHOLE_AUD = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
+const wholeMoney = (n: number) => WHOLE_AUD.format(n);
 const fmtDay = (iso: string) =>
   new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
 const select = "h-7 rounded-md border border-zinc-300 bg-white px-1 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-400";
@@ -35,6 +48,9 @@ const COL = {
 const titleBand = "bg-zinc-300 text-zinc-800";
 const ratePill = "inline-block rounded bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-700";
 const iconButton = "rounded-md p-1";
+const accomPill = "inline-flex items-center gap-0.5 rounded bg-rose-50 px-1.5 py-0.5 text-xs font-medium text-rose-700";
+const accomOk = (v: number | null) =>
+  v === null || (Number.isInteger(v) && v >= ACCOMMODATION_MIN && v <= ACCOMMODATION_MAX);
 
 function PaidButton({
   personId,
@@ -54,7 +70,7 @@ function PaidButton({
     start(async () => {
       const res = await setPaid(personId, week, !paid);
       if (!res.ok) toast.error(res.error);
-      else toast.success(paid ? "Marked as not paid" : "Marked as paid");
+      else toast.success(paid ? "Marked as not paid · removed from Expenses" : "Marked as paid · added to Expenses (Salaries)");
     });
   const icon = paid ? (
     changed ? (
@@ -91,10 +107,12 @@ function PaidButton({
 }
 
 export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: PayrollPerson[] }) {
-  type Rates = { dailyBase: number | null; commissionPct: number | null };
+  type Rates = { dailyBase: number | null; commissionPct: number | null; accommodation: number | null };
   // Saved rates are locked; a row becomes editable only after its edit button is clicked, and saves on the tick.
   const [rates, setRates] = useState<Record<string, Rates>>(() =>
-    Object.fromEntries(people.map((p) => [p.id, { dailyBase: p.dailyBase, commissionPct: p.commissionPct }]))
+    Object.fromEntries(
+      people.map((p) => [p.id, { dailyBase: p.dailyBase, commissionPct: p.commissionPct, accommodation: p.accommodation }])
+    )
   );
   const [drafts, setDrafts] = useState<Record<string, Rates>>({});
   const [saving, startSave] = useTransition();
@@ -124,8 +142,12 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
     setDrafts((d) => ({ ...d, [id]: { ...d[id], [field]: raw === "" ? null : Number(raw) } }));
   const save = (id: string) => {
     const next = drafts[id];
+    if (!accomOk(next.accommodation)) {
+      toast.error(`Accommodation must be from $${ACCOMMODATION_MIN} to $${ACCOMMODATION_MAX}, or empty for none`);
+      return;
+    }
     startSave(async () => {
-      const res = await updateRates(id, next.dailyBase, next.commissionPct);
+      const res = await updateRates(id, next.dailyBase, next.commissionPct, next.accommodation);
       if (!res.ok) {
         toast.error(res.error);
         return;
@@ -143,7 +165,7 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
   // While editing, pay previews the draft rates
   const ratesOf = (id: string) => drafts[id] ?? rates[id];
   const payOf = (p: PayrollPerson, week: string) =>
-    weeklyPay(p.work[week], ratesOf(p.id).dailyBase, ratesOf(p.id).commissionPct);
+    weeklyPay(p.work[week], ratesOf(p.id).dailyBase, ratesOf(p.id).commissionPct, ratesOf(p.id).accommodation);
 
   const totals = weeks.map((w) => ({
     days: people.reduce((t, p) => t + (p.work[w.key]?.days ?? 0), 0),
@@ -174,7 +196,7 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
             <th rowSpan={2} className={cn(head, titleBand, "sticky left-0 z-10 px-2 shadow-[1px_0_0_0_#a1a1aa] text-center")}>
               Name
             </th>
-            <th rowSpan={2} className={cn(head, titleBand, "px-2 text-center")} title="Daily base · commission">
+            <th rowSpan={2} className={cn(head, titleBand, "px-2 text-center")} title="Daily base · commission · weekly accommodation">
               Rates
             </th>
             {weeks.map((w) => (
@@ -235,6 +257,24 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                             </option>
                           ))}
                         </select>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={ACCOMMODATION_MIN}
+                          max={ACCOMMODATION_MAX}
+                          step={1}
+                          placeholder="Accom."
+                          aria-label={`Weekly accommodation for ${p.name} ($${ACCOMMODATION_MIN}–$${ACCOMMODATION_MAX})`}
+                          title={`Weekly accommodation, $${ACCOMMODATION_MIN}–$${ACCOMMODATION_MAX}. Leave empty for none.`}
+                          className={cn(
+                            select,
+                            "w-[72px]",
+                            !accomOk(ratesOf(p.id).accommodation) && "border-rose-500 focus:ring-rose-300"
+                          )}
+                          value={ratesOf(p.id).accommodation ?? ""}
+                          onChange={(e) => changeDraft(p.id, "accommodation", e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && save(p.id)}
+                        />
                       </>
                     ) : (
                       <>
@@ -243,6 +283,14 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                           dash
                         ) : (
                           <span className={ratePill}>{rates[p.id].commissionPct}%</span>
+                        )}
+                        {rates[p.id].accommodation !== null && (
+                          <span
+                            className={accomPill}
+                            title={`Accommodation: $${rates[p.id].accommodation} taken off each week worked`}
+                          >
+                            <House className="h-3 w-3" />−${rates[p.id].accommodation}
+                          </span>
                         )}
                       </>
                     )}
@@ -278,8 +326,20 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                   return (
                     <WeekCells key={w.key}>
                       <td className={cn(daysCell, weekEdge, COL.days.cell)}>{work ? work.days : dash}</td>
-                      <td className={cn(cell, COL.sales.cell)}>{work ? money(work.sales) : dash}</td>
-                      <td className={cn(cell, COL.total.cell, "font-medium text-emerald-700")}>{pay === null ? dash : money(pay)}</td>
+                      <td className={cn(cell, COL.sales.cell)}>{work ? wholeMoney(work.sales) : dash}</td>
+                      <td className={cn(cell, COL.total.cell, "font-medium", pay !== null && pay < 0 ? "text-rose-600" : "text-emerald-700")}>
+                        {pay === null ? (
+                          dash
+                        ) : work && work.lowDays > 0 ? (
+                          <Tip content={payBreakdown(work, ratesOf(p.id))}>
+                            <span className="cursor-help underline decoration-amber-500 decoration-dotted underline-offset-4">
+                              {wholeMoney(pay)}
+                            </span>
+                          </Tip>
+                        ) : (
+                          wholeMoney(pay)
+                        )}
+                      </td>
                       <td className={cn("px-2 py-2 text-center", p.paid[w.key] ? "bg-emerald-100" : COL.paid.cell)}>
                         {!w.future && <PaidButton personId={p.id} week={w.key} pay={pay} paid={p.paid[w.key]} />}
                       </td>
@@ -287,8 +347,8 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                   );
                 })}
                 <td className={cn(daysCell, weekEdge, COL.days.cell)}>{season.days || dash}</td>
-                <td className={cn(cell, COL.sales.cell)}>{season.sales ? money(season.sales) : dash}</td>
-                <td className={cn(cell, COL.total.cell, "font-semibold text-emerald-700")}>{season.pay ? money(season.pay) : dash}</td>
+                <td className={cn(cell, COL.sales.cell)}>{season.sales ? wholeMoney(season.sales) : dash}</td>
+                <td className={cn(cell, COL.total.cell, "font-semibold text-emerald-700")}>{season.pay ? wholeMoney(season.pay) : dash}</td>
               </tr>
             );
           })}
@@ -298,8 +358,8 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
             {totals.map((t, i) => (
               <WeekCells key={weeks[i].key}>
                 <td className={cn(daysCell, weekEdge)}>{t.days || dash}</td>
-                <td className={cell}>{t.sales ? money(t.sales) : dash}</td>
-                <td className={cn(cell, "text-emerald-700")}>{t.pay ? money(t.pay) : dash}</td>
+                <td className={cell}>{t.sales ? wholeMoney(t.sales) : dash}</td>
+                <td className={cn(cell, "text-emerald-700")}>{t.pay ? wholeMoney(t.pay) : dash}</td>
                 <td
                   className={cn(
                     "px-2 py-2 text-center text-xs font-medium whitespace-nowrap",
@@ -311,13 +371,32 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
               </WeekCells>
             ))}
             <td className={cn(daysCell, weekEdge)}>{grand.days || dash}</td>
-            <td className={cell}>{grand.sales ? money(grand.sales) : dash}</td>
-            <td className={cn(cell, "text-emerald-700")}>{grand.pay ? money(grand.pay) : dash}</td>
+            <td className={cell}>{grand.sales ? wholeMoney(grand.sales) : dash}</td>
+            <td className={cn(cell, "text-emerald-700")}>{grand.pay ? wholeMoney(grand.pay) : dash}</td>
           </tr>
         </tbody>
       </table>
     </div>
   );
+}
+
+// Tooltip text for a week with days under the sales minimum
+function payBreakdown(
+  work: WeekWork,
+  r: { dailyBase: number | null; commissionPct: number | null; accommodation: number | null }
+) {
+  const parts = weeklyPayParts(work, r.dailyBase, r.commissionPct);
+  if (!parts) return "";
+  const normal = work.days - work.lowDays;
+  const lines = [
+    `${work.lowDays} day${work.lowDays === 1 ? "" : "s"} under ${money(LOW_DAY_SALES)}, base only: ${work.lowDays} × ${money(r.dailyBase)} = ${money(parts.lowDayPay)}`,
+  ];
+  if (normal > 0)
+    lines.push(
+      `${normal} other day${normal === 1 ? "" : "s"}: ${money(parts.base)} base + ${money(parts.commission)} commission`
+    );
+  if (r.accommodation) lines.push(`Accommodation: −${money(r.accommodation)}`);
+  return lines.join(" · ");
 }
 
 function SubHeads({ withPaid = false }: { withPaid?: boolean }) {
