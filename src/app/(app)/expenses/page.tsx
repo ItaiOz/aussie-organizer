@@ -4,26 +4,27 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { money, fmtDate } from "@/lib/format";
-import { startOfMonth, endOfMonth, subMonths, format } from "date-fns";
+import { format } from "date-fns";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ExpenseFormDialog } from "./expense-form-dialog";
 import { DeleteExpenseButton } from "./delete-expense-button";
-import { EXPENSE_CATEGORIES } from "./categories";
+import { EXPENSE_CATEGORIES, EXPENSE_PAID_BY } from "./categories";
 import { RankedBarChart } from "@/components/ranked-bar-chart";
 import { Tip } from "@/components/tip";
-import { SortableTable, type SortColumn } from "@/components/sortable-table";
 import { endOfDayExpenseLines } from "./end-of-day";
 import { salaryExpenseLines } from "./salaries";
 
 export const dynamic = "force-dynamic";
 
-const TOTALS_COLUMNS: SortColumn[] = [
-  { key: "cat", label: "Category", kind: "text" },
-  { key: "thisMonth", label: "This month", kind: "money" },
-  { key: "lastMonth", label: "Last month", kind: "money" },
-  { key: "allTime", label: "All time", kind: "money" },
-];
+// "Who paid" block: one colour per payer (dot), whole dollars
+const PAYER_DOT: Record<string, string> = {
+  Account: "bg-sky-500",
+  "Moshe and Eitan": "bg-violet-500",
+  Eitan: "bg-emerald-500",
+  Moshe: "bg-amber-500",
+};
+const WHOLE_AUD = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
 
 type ExpenseRow = {
   id: string;
@@ -118,11 +119,6 @@ export default async function ExpensesPage() {
   // Gross income = all sales before refunds (cash + credit), all time
   const grossIncome = (salesAgg._sum.cashAmount ?? 0) + (salesAgg._sum.cardAmount ?? 0);
 
-  const now = new Date();
-  const thisMonthStart = startOfMonth(now);
-  const lastMonthStart = startOfMonth(subMonths(now, 1));
-  const lastMonthEnd = endOfMonth(subMonths(now, 1));
-
   // Include any categories present in data but no longer in the fixed list
   const categories = [
     ...EXPENSE_CATEGORIES,
@@ -133,20 +129,29 @@ export default async function ExpensesPage() {
 
   const totals = categories.map((cat) => {
     const rows = expenses.filter((e) => e.category === cat);
-    return {
-      cat,
-      thisMonth: rows.filter((e) => e.datePaid >= thisMonthStart).reduce((s, e) => s + e.amount, 0),
-      lastMonth: rows
-        .filter((e) => e.datePaid >= lastMonthStart && e.datePaid <= lastMonthEnd)
-        .reduce((s, e) => s + e.amount, 0),
-      allTime: rows.reduce((s, e) => s + e.amount, 0),
-    };
+    return { cat, allTime: rows.reduce((s, e) => s + e.amount, 0) };
   });
-  const grand = {
-    thisMonth: totals.reduce((s, t) => s + t.thisMonth, 0),
-    lastMonth: totals.reduce((s, t) => s + t.lastMonth, 0),
-    allTime: totals.reduce((s, t) => s + t.allTime, 0),
-  };
+  const grand = { allTime: totals.reduce((s, t) => s + t.allTime, 0) };
+
+  // Who paid: the fixed list, then anything else in the data (e.g. "Cash" for end-of-day lines)
+  const payers = [
+    ...EXPENSE_PAID_BY,
+    ...Array.from(new Set(expenses.map((e) => e.paidBy))).filter(
+      (x) => !(EXPENSE_PAID_BY as readonly string[]).includes(x)
+    ),
+  ];
+  const byPayer = payers
+    .map((payer) => {
+      const rows = expenses.filter((e) => e.paidBy === payer);
+      const allTime = rows.reduce((s, e) => s + e.amount, 0);
+      return {
+        id: payer,
+        payer: payer === "Cash" ? "Cash (end-of-day)" : payer,
+        allTime: allTime || null,
+        share: grand.allTime > 0 && allTime ? allTime / grand.allTime : null,
+      };
+    })
+    .filter((r) => r.allTime);
 
   return (
     <>
@@ -204,23 +209,28 @@ export default async function ExpensesPage() {
         </div>
 
         <Card className="mb-6">
-          <CardHeader>
-            <CardTitle>Totals by category</CardTitle>
+          <CardHeader className="pb-3">
+            <CardTitle>Who paid (all time)</CardTitle>
           </CardHeader>
-          <CardContent className="p-0">
-            <SortableTable
-              columns={TOTALS_COLUMNS}
-              // 0 shows as "—" (null), like before
-              rows={totals.map((t) => ({
-                id: t.cat,
-                cat: t.cat,
-                thisMonth: t.thisMonth || null,
-                lastMonth: t.lastMonth || null,
-                allTime: t.allTime || null,
-              }))}
-              footer={{ id: "total", cat: "Total", thisMonth: grand.thisMonth, lastMonth: grand.lastMonth, allTime: grand.allTime }}
-              defaultSort={{ key: "allTime", dir: "desc" }}
-            />
+          <CardContent>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 lg:grid-cols-5">
+              {[...byPayer]
+                .sort((a, b) => (b.allTime ?? 0) - (a.allTime ?? 0))
+                .map((r) => (
+                  <div key={r.id} className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${PAYER_DOT[r.id] ?? "bg-zinc-400"}`} />
+                      <span className="truncate">{r.payer}</span>
+                    </div>
+                    <div className="mt-0.5 text-lg font-semibold tabular-nums text-zinc-900">
+                      {WHOLE_AUD.format(r.allTime ?? 0)}
+                    </div>
+                    <div className="text-xs tabular-nums text-zinc-500">
+                      {r.share !== null ? `${(r.share * 100).toFixed(1)}%` : "—"}
+                    </div>
+                  </div>
+                ))}
+            </div>
           </CardContent>
         </Card>
 
