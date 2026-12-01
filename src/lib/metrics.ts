@@ -190,10 +190,13 @@ export type LowWeek = { weekStart: string; worked: number; off: number; current:
 
 // `periods` (optional) limits each person to their work period: nothing before their start
 // date or after their end date counts (e.g. someone who finished working).
+// `openDays` (optional, yyyy-mm-dd) are the days at least one centre is booked; other days
+// (season over, gaps between bookings) aren't counted at all.
 export function lowAttendanceWeeks(
   sales: { employeeId: string; date: Date }[],
   today: Date,
-  periods: Record<string, { start: Date | null; end: Date | null }> = {}
+  periods: Record<string, { start: Date | null; end: Date | null }> = {},
+  openDays?: Set<string>
 ): Record<string, LowWeek[]> {
   const mondayOf = (d: Date) => addDaysUTC(d, -((d.getUTCDay() + 6) % 7));
   const yesterday = addDaysUTC(today, -1);
@@ -219,6 +222,7 @@ export function lowAttendanceWeeks(
       let worked = 0;
       let counted = 0;
       for (let d = from; d <= to; d = addDaysUTC(d, 1)) {
+        if (openDays && !openDays.has(isoDay(d))) continue;
         counted++;
         if (days.has(isoDay(d))) worked++;
       }

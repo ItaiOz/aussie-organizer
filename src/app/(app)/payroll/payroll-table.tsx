@@ -3,7 +3,7 @@ import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Check, Circle, CircleAlert, CircleCheck, House, Pencil, X } from "lucide-react";
 import { Tip } from "@/components/tip";
-import { money } from "@/lib/format";
+import { money, moneyCents } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   ACCOMMODATION_MAX,
@@ -28,9 +28,6 @@ export type PayrollPerson = {
   paid: Record<string, { amount: number; paidAt: string }>;
 };
 
-// Table cells show whole dollars (rounded); tooltips keep the cents
-const WHOLE_AUD = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
-const wholeMoney = (n: number) => WHOLE_AUD.format(n);
 const fmtDay = (iso: string) =>
   new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
 const select = "h-7 rounded-md border border-zinc-300 bg-white px-1 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-400";
@@ -97,7 +94,7 @@ function PaidButton({
     <Tip
       content={
         changed
-          ? `Paid ${money(paid.amount)} on ${fmtDay(paid.paidAt)}, but the pay is now ${money(pay ?? 0)}. Click to unmark, then mark again to save the new amount.`
+          ? `Paid ${moneyCents(paid.amount)} on ${fmtDay(paid.paidAt)}, but the pay is now ${moneyCents(pay ?? 0)}. Click to unmark, then mark again to save the new amount.`
           : `Paid ${money(paid.amount)} on ${fmtDay(paid.paidAt)}. Click to mark as not paid.`
       }
     >
@@ -326,18 +323,18 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                   return (
                     <WeekCells key={w.key}>
                       <td className={cn(daysCell, weekEdge, COL.days.cell)}>{work ? work.days : dash}</td>
-                      <td className={cn(cell, COL.sales.cell)}>{work ? wholeMoney(work.sales) : dash}</td>
+                      <td className={cn(cell, COL.sales.cell)}>{work ? money(work.sales) : dash}</td>
                       <td className={cn(cell, COL.total.cell, "font-medium", pay !== null && pay < 0 ? "text-rose-600" : "text-emerald-700")}>
                         {pay === null ? (
                           dash
                         ) : work && work.lowDays > 0 ? (
                           <Tip content={payBreakdown(work, ratesOf(p.id))}>
                             <span className="cursor-help underline decoration-amber-500 decoration-dotted underline-offset-4">
-                              {wholeMoney(pay)}
+                              {money(pay)}
                             </span>
                           </Tip>
                         ) : (
-                          wholeMoney(pay)
+                          money(pay)
                         )}
                       </td>
                       <td className={cn("px-2 py-2 text-center", p.paid[w.key] ? "bg-emerald-100" : COL.paid.cell)}>
@@ -347,8 +344,8 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                   );
                 })}
                 <td className={cn(daysCell, weekEdge, COL.days.cell)}>{season.days || dash}</td>
-                <td className={cn(cell, COL.sales.cell)}>{season.sales ? wholeMoney(season.sales) : dash}</td>
-                <td className={cn(cell, COL.total.cell, "font-semibold text-emerald-700")}>{season.pay ? wholeMoney(season.pay) : dash}</td>
+                <td className={cn(cell, COL.sales.cell)}>{season.sales ? money(season.sales) : dash}</td>
+                <td className={cn(cell, COL.total.cell, "font-semibold text-emerald-700")}>{season.pay ? money(season.pay) : dash}</td>
               </tr>
             );
           })}
@@ -358,8 +355,8 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
             {totals.map((t, i) => (
               <WeekCells key={weeks[i].key}>
                 <td className={cn(daysCell, weekEdge)}>{t.days || dash}</td>
-                <td className={cell}>{t.sales ? wholeMoney(t.sales) : dash}</td>
-                <td className={cn(cell, "text-emerald-700")}>{t.pay ? wholeMoney(t.pay) : dash}</td>
+                <td className={cell}>{t.sales ? money(t.sales) : dash}</td>
+                <td className={cn(cell, "text-emerald-700")}>{t.pay ? money(t.pay) : dash}</td>
                 <td
                   className={cn(
                     "px-2 py-2 text-center text-xs font-medium whitespace-nowrap",
@@ -371,8 +368,8 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
               </WeekCells>
             ))}
             <td className={cn(daysCell, weekEdge)}>{grand.days || dash}</td>
-            <td className={cell}>{grand.sales ? wholeMoney(grand.sales) : dash}</td>
-            <td className={cn(cell, "text-emerald-700")}>{grand.pay ? wholeMoney(grand.pay) : dash}</td>
+            <td className={cell}>{grand.sales ? money(grand.sales) : dash}</td>
+            <td className={cn(cell, "text-emerald-700")}>{grand.pay ? money(grand.pay) : dash}</td>
           </tr>
         </tbody>
       </table>

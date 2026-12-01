@@ -1,5 +1,6 @@
 "use client";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
+import { money } from "@/lib/format";
 
 // Dates are yyyy-MM-dd calendar days; format in UTC so the viewer's timezone can't shift them.
 const dayFmt = (d: string, opts: Intl.DateTimeFormatOptions) =>
@@ -32,7 +33,7 @@ export function SalesChart({ data }: { data: { date: string; total: number }[] }
         <Tooltip
           contentStyle={{ borderRadius: 8, border: "1px solid #e4e4e7", fontSize: 12 }}
           labelFormatter={(d) => dayFmt(d as string, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
-          formatter={(v) => [`$${Number(v ?? 0).toLocaleString()}`, "Sales"]}
+          formatter={(v) => [money(Number(v ?? 0)), "Sales"]}
         />
         <Area type="monotone" dataKey="total" stroke="#18181b" fill="url(#fillSales)" strokeWidth={2} />
       </AreaChart>

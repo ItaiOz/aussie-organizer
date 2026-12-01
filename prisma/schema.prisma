@@ -55,6 +55,7 @@ model Employee {
   apartmentAssignments ApartmentAssignment[]
   employeeSales       EmployeeSale[]
   payrolls            WeeklyPayroll[]
+  attendanceDismissals AttendanceDismissal[]
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 }
@@ -247,4 +248,18 @@ model PurchaseOrderItem {
   product       Product  @relation(fields: [productId], references: [id])
   quantity      Int
   unitCost      Float    @default(0)
+}
+
+// A "Missing salesperson entries" alert dismissed by a manager, per person per Monday–Sunday week.
+// If more days go missing that week than when it was dismissed, the alert shows again.
+model AttendanceDismissal {
+  id          String   @id @default(cuid())
+  employeeId  String
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  weekStart   DateTime // Monday of the week (UTC midnight)
+  daysMissing Int      // days with no entry when it was dismissed
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  @@unique([employeeId, weekStart])
 }

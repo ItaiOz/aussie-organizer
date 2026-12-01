@@ -24,7 +24,6 @@ const PAYER_DOT: Record<string, string> = {
   Eitan: "bg-emerald-500",
   Moshe: "bg-amber-500",
 };
-const WHOLE_AUD = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
 
 type ExpenseRow = {
   id: string;
@@ -223,7 +222,7 @@ export default async function ExpensesPage() {
                       <span className="truncate">{r.payer}</span>
                     </div>
                     <div className="mt-0.5 text-lg font-semibold tabular-nums text-zinc-900">
-                      {WHOLE_AUD.format(r.allTime ?? 0)}
+                      {money(r.allTime)}
                     </div>
                     <div className="text-xs tabular-nums text-zinc-500">
                       {r.share !== null ? `${(r.share * 100).toFixed(1)}%` : "—"}

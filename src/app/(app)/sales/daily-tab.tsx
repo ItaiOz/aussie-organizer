@@ -5,6 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Label } from "@/components/ui/label";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from "recharts";
 import { format } from "date-fns";
+import { money } from "@/lib/format";
 
 const ALL = "__all__";
 
@@ -94,7 +95,7 @@ export function DailyTab({
                 labelFormatter={(d) => format(new Date(d as string), "EEE, d MMM yyyy")}
                 formatter={(v, name) => {
                   const center = centers.find((c) => c.id === name);
-                  return [`$${Number(v ?? 0).toLocaleString()}`, center?.name ?? String(name)];
+                  return [money(Number(v ?? 0)), center?.name ?? String(name)];
                 }}
               />
               {centerId === ALL && centers.length > 1 && (

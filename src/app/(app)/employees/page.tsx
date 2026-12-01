@@ -45,7 +45,7 @@ export default async function EmployeesPage() {
   const thirtyAgo = new Date(today.getTime() - 29 * 24 * 60 * 60 * 1000);
   const oldest = thirtyAgo < yearStart ? thirtyAgo : yearStart;
 
-  const [employees, sales] = await Promise.all([
+  const [employees, sales, bookedCentres, dismissals] = await Promise.all([
     prisma.employee.findMany({ orderBy: { fullName: "asc" } }),
     prisma.employeeSale.findMany({
       where: { dailySale: { date: { gte: oldest, lte: today } } },
@@ -55,6 +55,11 @@ export default async function EmployeesPage() {
         dailySale: { select: { date: true, center: { select: { name: true } } } },
       },
     }),
+    prisma.shoppingCenter.findMany({
+      where: { status: "booked", bookedFrom: { not: null }, bookedTo: { not: null } },
+      select: { bookedFrom: true, bookedTo: true },
+    }),
+    prisma.attendanceDismissal.findMany({ orderBy: { createdAt: "desc" } }),
   ]);
   const metrics = sellerMetrics(
     sales.map((s) => ({ employeeId: s.employeeId, amount: s.amount, date: s.dailySale.date })),
@@ -73,16 +78,43 @@ export default async function EmployeesPage() {
     list.reduce<[string, T] | null>((best, x) => (!best || score(x[1]) > score(best[1]) ? x : best), null);
   const mostSales = top(ranked, (m) => m.ytd);
 
-  // Weekly attendance: weeks with 0–1 days worked; owners and inactive employees excluded
+  // Days at least one centre is booked: only these count towards missing entries
+  const openDays = new Set<string>();
+  for (const c of bookedCentres)
+    for (let d = c.bookedFrom!; d <= c.bookedTo!; d = addDaysUTC(d, 1)) openDays.add(d.toISOString().slice(0, 10));
+
+  // Weekly attendance: more than one day without an entry; owners and inactive employees excluded
   const lowWeeks = lowAttendanceWeeks(
     sales.map((s) => ({ employeeId: s.employeeId, date: s.dailySale.date })),
     today,
-    Object.fromEntries(employees.map((e) => [e.id, { start: e.startDate, end: e.endDate }]))
+    Object.fromEntries(employees.map((e) => [e.id, { start: e.startDate, end: e.endDate }])),
+    openDays
   );
+  // Dismissed weeks stay hidden unless more days have gone missing since they were dismissed
+  const dismissedBy = new Map(dismissals.map((d) => [`${d.employeeId}|${d.weekStart.toISOString().slice(0, 10)}`, d]));
+  const isHidden = (id: string, w: { weekStart: string; off: number }) => {
+    const d = dismissedBy.get(`${id}|${w.weekStart}`);
+    return !!d && w.off <= d.daysMissing;
+  };
   const lowAttendance = employees
     .filter((e) => e.role !== "owner" && e.status === "active" && lowWeeks[e.id])
-    .map((e) => ({ id: e.id, name: e.fullName, weeks: lowWeeks[e.id] }))
+    .map((e) => ({
+      id: e.id,
+      name: e.fullName,
+      weeks: lowWeeks[e.id]
+        .filter((w) => !isHidden(e.id, w))
+        .map((w) => ({ ...w, wasDismissedAt: dismissedBy.get(`${e.id}|${w.weekStart}`)?.daysMissing ?? null })),
+    }))
+    .filter((p) => p.weeks.length > 0)
     .sort((a, b) => b.weeks.length - a.weeks.length || a.name.localeCompare(b.name));
+  const dismissedList = dismissals.map((d) => ({
+    id: d.id,
+    name: nameById[d.employeeId] ?? "Unknown",
+    weekStart: d.weekStart.toISOString().slice(0, 10),
+    daysMissing: d.daysMissing,
+    reason: d.reason,
+    dismissedAt: d.createdAt.toISOString(),
+  }));
   const bestAvg = top(
     ranked.filter(([, m]) => m.daysWorked >= MIN_DAYS_FOR_AVG),
     (m) => m.avgPerDay ?? 0
@@ -117,7 +149,7 @@ export default async function EmployeesPage() {
     <>
       <PageHeader title="Employees" description="People in your business" action={<EmployeeFormDialog />} />
       <PageBody>
-        <LowAttendance people={lowAttendance} />
+        <LowAttendance people={lowAttendance} dismissed={dismissedList} />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <Kpi
             label="Most sales (YTD)"

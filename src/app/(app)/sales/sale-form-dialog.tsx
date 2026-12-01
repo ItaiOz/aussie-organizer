@@ -3,6 +3,7 @@ import { useState, useTransition, useEffect } from "react";
 import { toast } from "sonner";
 import { Plus, X } from "lucide-react";
 import { format } from "date-fns";
+import { money } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -200,7 +201,7 @@ export function SaleFormDialog({ centers, employees }: { centers: Center[]; empl
 
           <div className="flex items-center justify-between rounded-md bg-zinc-50 px-3 py-2 text-sm">
             <span className="text-zinc-500">Sum</span>
-            <span className={"font-semibold " + (sumNum < 0 ? "text-red-600" : "")}>${sum}</span>
+            <span className={"font-semibold " + (sumNum < 0 ? "text-red-600" : "")}>{money(sumNum)}</span>
           </div>
 
           <div className="space-y-2">

@@ -1,6 +1,12 @@
 import { format, startOfWeek, endOfWeek } from "date-fns";
 
+// Amounts show as whole dollars across the app (rounded); cents are still stored and summed exactly.
 const AUD = new Intl.NumberFormat("en-AU", {
+  style: "currency",
+  currency: "AUD",
+  maximumFractionDigits: 0,
+});
+const AUD_CENTS = new Intl.NumberFormat("en-AU", {
   style: "currency",
   currency: "AUD",
   minimumFractionDigits: 2,
@@ -8,6 +14,11 @@ const AUD = new Intl.NumberFormat("en-AU", {
 
 export function money(n: number | null | undefined) {
   return AUD.format(n ?? 0);
+}
+
+// With cents, only where a difference under $1 matters (e.g. paid vs current pay)
+export function moneyCents(n: number | null | undefined) {
+  return AUD_CENTS.format(n ?? 0);
 }
 
 export function pct(n: number | null | undefined) {
