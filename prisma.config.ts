@@ -11,6 +11,9 @@ export default defineConfig({
   },
   engine: "classic",
   datasource: {
-    url: env("DATABASE_URL"),
+    // Prisma CLI only (migrate, status): the direct (non-pooled) Neon address. Through the pooler,
+    // migrate's advisory lock can stay held on an idle pooled connection and block the next deploy.
+    // The app itself still connects with DATABASE_URL (pooled), from schema.prisma.
+    url: env("DIRECT_URL"),
   },
 });

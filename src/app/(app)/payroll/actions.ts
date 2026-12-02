@@ -63,28 +63,33 @@ export async function setPaid(employeeId: string, weekStart: string, paid: boole
   }
 
   // Recalculate from the database rather than trusting the page
-  const [employee, sales] = await Promise.all([
+  const [employee, sales, extras] = await Promise.all([
     prisma.employee.findUnique({ where: { id: employeeId }, select: { dailyBase: true, commissionPct: true, accommodation: true } }),
     prisma.employeeSale.findMany({
       where: { employeeId, dailySale: { date: { gte: start, lte: end } } },
       select: { amount: true, dailySale: { select: { date: true } } },
     }),
+    prisma.payrollExtra.aggregate({ where: { employeeId, weekStart: start }, _sum: { amount: true } }),
   ]);
   if (!employee) return { ok: false, error: "Employee not found" } as const;
   const work = weeklyWork(sales.map((s) => ({ employeeId, date: s.dailySale.date, amount: s.amount })), [start])[employeeId]?.[weekStart];
+  const extraTotal = extras._sum.amount ?? 0;
   const pay = weeklyPay(work, employee.dailyBase, employee.commissionPct, employee.accommodation);
   const parts = weeklyPayParts(work, employee.dailyBase, employee.commissionPct);
-  if (pay === null || !work || !parts)
-    return { ok: false, error: "Set the rates first, and there must be days worked that week" } as const;
+  // A week with extra payments but no days worked pays just the extras (no accommodation taken off)
+  if (work && (pay === null || !parts))
+    return { ok: false, error: "Set the rates first" } as const;
+  if (!work && extraTotal <= 0) return { ok: false, error: "Nothing to pay that week" } as const;
 
   const amounts = {
     weekEndDate: end,
     // Base for every day worked; commission only on days at or over the sales minimum
-    baseAmount: parts.base + parts.lowDayPay,
-    salesTotal: work.sales,
-    commissionAmount: parts.commission,
-    deductions: employee.accommodation ?? 0,
-    totalAmount: pay,
+    baseAmount: parts ? parts.base + parts.lowDayPay : 0,
+    salesTotal: work?.sales ?? 0,
+    commissionAmount: parts?.commission ?? 0,
+    bonusAmount: extraTotal,
+    deductions: work ? employee.accommodation ?? 0 : 0,
+    totalAmount: (pay ?? 0) + extraTotal,
     status: "paid",
     paidAt: new Date(),
   };
@@ -94,5 +99,40 @@ export async function setPaid(employeeId: string, weekStart: string, paid: boole
     update: amounts,
   });
   refreshPaidViews();
+  return { ok: true } as const;
+}
+
+async function isPaid(employeeId: string, weekStart: Date) {
+  const row = await prisma.weeklyPayroll.findUnique({
+    where: { employeeId_weekStartDate: { employeeId, weekStartDate: weekStart } },
+    select: { status: true },
+  });
+  return row?.status === "paid";
+}
+
+// Extra payments (bonus, refund, ...) on a person's week. Positive amounts only, reason required.
+export async function addExtra(employeeId: string, weekStart: string, amount: number, reason: string) {
+  if (!(await canManagePayroll())) return { ok: false, error: "Not allowed" } as const;
+  const start = dateOnlyUTC(weekStart);
+  if (isNaN(start.getTime()) || start.getUTCDay() !== 1) return { ok: false, error: "Not a valid week" } as const;
+  const value = Math.round(amount * 100) / 100;
+  if (!Number.isFinite(value) || value <= 0 || value > 100000) return { ok: false, error: "Enter an amount above $0" } as const;
+  const why = reason.trim().slice(0, 200);
+  if (!why) return { ok: false, error: "Add a reason" } as const;
+  const employee = await prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true } });
+  if (!employee) return { ok: false, error: "Employee not found" } as const;
+  if (await isPaid(employeeId, start)) return { ok: false, error: "This week is paid. Unmark it first." } as const;
+  const extra = await prisma.payrollExtra.create({ data: { employeeId, weekStart: start, amount: value, reason: why } });
+  revalidatePath("/payroll");
+  return { ok: true, extra: { id: extra.id, amount: extra.amount, reason: extra.reason } } as const;
+}
+
+export async function removeExtra(id: string) {
+  if (!(await canManagePayroll())) return { ok: false, error: "Not allowed" } as const;
+  const extra = await prisma.payrollExtra.findUnique({ where: { id } });
+  if (!extra) return { ok: true } as const;
+  if (await isPaid(extra.employeeId, extra.weekStart)) return { ok: false, error: "This week is paid. Unmark it first." } as const;
+  await prisma.payrollExtra.delete({ where: { id } });
+  revalidatePath("/payroll");
   return { ok: true } as const;
 }

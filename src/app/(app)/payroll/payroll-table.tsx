@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Check, Circle, CircleAlert, CircleCheck, House, Pencil, X } from "lucide-react";
+import { Check, Circle, CircleAlert, CircleCheck, House, Pencil, Plus, X } from "lucide-react";
 import { Tip } from "@/components/tip";
 import { money, moneyCents } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -16,6 +16,7 @@ import {
   type WeekWork,
 } from "@/lib/metrics";
 import { setPaid, updateRates } from "./actions";
+import { ExtrasDialog, type PayrollExtra } from "./extras-dialog";
 
 export type PayrollWeek = { key: string; label: string; future: boolean; current: boolean };
 export type PayrollPerson = {
@@ -26,6 +27,7 @@ export type PayrollPerson = {
   accommodation: number | null;
   work: Record<string, WeekWork>;
   paid: Record<string, { amount: number; paidAt: string }>;
+  extras: Record<string, PayrollExtra[]>;
 };
 
 const fmtDay = (iso: string) =>
@@ -38,6 +40,7 @@ const daysCell = "px-1 py-2 text-center tabular-nums whitespace-nowrap";
 const COL = {
   days: { head: "bg-slate-200 text-slate-800", cell: "bg-slate-50" },
   sales: { head: "bg-blue-100 text-blue-800", cell: "bg-blue-50/60" },
+  extras: { head: "bg-lime-100 text-lime-800", cell: "bg-lime-50/60" },
   total: { head: "bg-emerald-100 text-emerald-800", cell: "bg-emerald-50/60" },
   paid: { head: "bg-amber-100 text-amber-800", cell: "bg-amber-50/60" },
 } as const;
@@ -161,12 +164,22 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
 
   // While editing, pay previews the draft rates
   const ratesOf = (id: string) => drafts[id] ?? rates[id];
-  const payOf = (p: PayrollPerson, week: string) =>
-    weeklyPay(p.work[week], ratesOf(p.id).dailyBase, ratesOf(p.id).commissionPct, ratesOf(p.id).accommodation);
+  const extrasOf = (p: PayrollPerson, week: string) => (p.extras[week] ?? []).reduce((t, x) => t + x.amount, 0);
+  // Earned pay plus extra payments. A week with extras but no days worked pays just the extras.
+  const payOf = (p: PayrollPerson, week: string) => {
+    const extra = extrasOf(p, week);
+    if (!p.work[week]) return extra > 0 ? extra : null;
+    const earned = weeklyPay(p.work[week], ratesOf(p.id).dailyBase, ratesOf(p.id).commissionPct, ratesOf(p.id).accommodation);
+    return earned === null ? null : earned + extra;
+  };
+  const [extrasFor, setExtrasFor] = useState<{ personId: string; week: string } | null>(null);
+  const extrasPerson = extrasFor && people.find((p) => p.id === extrasFor.personId);
+  const extrasWeek = extrasFor && weeks.find((w) => w.key === extrasFor.week);
 
   const totals = weeks.map((w) => ({
     days: people.reduce((t, p) => t + (p.work[w.key]?.days ?? 0), 0),
     sales: people.reduce((t, p) => t + (p.work[w.key]?.sales ?? 0), 0),
+    extras: people.reduce((t, p) => t + extrasOf(p, w.key), 0),
     pay: people.reduce((t, p) => t + (payOf(p, w.key) ?? 0), 0),
     payable: people.filter((p) => (payOf(p, w.key) ?? 0) > 0).length,
     paidCount: people.filter((p) => (payOf(p, w.key) ?? 0) > 0 && p.paid[w.key]).length,
@@ -174,13 +187,13 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
   const seasonOf = (p: PayrollPerson) => ({
     days: weeks.reduce((t, w) => t + (p.work[w.key]?.days ?? 0), 0),
     sales: weeks.reduce((t, w) => t + (p.work[w.key]?.sales ?? 0), 0),
+    extras: weeks.reduce((t, w) => t + extrasOf(p, w.key), 0),
     pay: weeks.reduce((t, w) => t + (payOf(p, w.key) ?? 0), 0),
   });
-  const grand = totals.reduce((g, t) => ({ days: g.days + t.days, sales: g.sales + t.sales, pay: g.pay + t.pay }), {
-    days: 0,
-    sales: 0,
-    pay: 0,
-  });
+  const grand = totals.reduce(
+    (g, t) => ({ days: g.days + t.days, sales: g.sales + t.sales, extras: g.extras + t.extras, pay: g.pay + t.pay }),
+    { days: 0, sales: 0, extras: 0, pay: 0 }
+  );
 
   const head = "px-3 py-2 text-xs font-medium uppercase tracking-wide text-zinc-500 whitespace-nowrap";
   const dash = <span className="text-zinc-300">—</span>;
@@ -199,14 +212,14 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
             {weeks.map((w) => (
               <th
                 key={w.key}
-                colSpan={4}
+                colSpan={5}
                 className={cn(head, "border-l border-zinc-400 text-center font-semibold", w.current ? "bg-slate-500 text-white" : titleBand)}
               >
                 {w.label}
                 {w.current && <span className="ml-1 normal-case tracking-normal text-slate-100">(this week)</span>}
               </th>
             ))}
-            <th colSpan={3} className={cn(head, "border-l border-zinc-400 bg-violet-700 text-center font-semibold text-white")}>
+            <th colSpan={4} className={cn(head, "border-l border-zinc-400 bg-violet-700 text-center font-semibold text-white")}>
               Season total
             </th>
           </tr>
@@ -320,15 +333,43 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                 {weeks.map((w) => {
                   const work = p.work[w.key];
                   const pay = payOf(p, w.key);
+                  const extra = extrasOf(p, w.key);
                   return (
                     <WeekCells key={w.key}>
                       <td className={cn(daysCell, weekEdge, COL.days.cell)}>{work ? work.days : dash}</td>
                       <td className={cn(cell, COL.sales.cell)}>{work ? money(work.sales) : dash}</td>
+                      <td className={cn("px-1 py-2 text-center whitespace-nowrap", COL.extras.cell)}>
+                        {extra > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setExtrasFor({ personId: p.id, week: w.key })}
+                            aria-label={`Extra payments for ${p.name}, ${w.label}`}
+                            className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium tabular-nums text-emerald-800 hover:bg-emerald-200"
+                          >
+                            +{money(extra)}
+                          </button>
+                        ) : w.future ? null : p.paid[w.key] ? (
+                          <Tip content="This week is paid. Unmark it to add an extra payment.">
+                            <span className="inline-flex p-1 text-zinc-200">
+                              <Plus className="h-3.5 w-3.5" />
+                            </span>
+                          </Tip>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setExtrasFor({ personId: p.id, week: w.key })}
+                            aria-label={`Add extra payment for ${p.name}, ${w.label}`}
+                            className="rounded p-1 text-zinc-300 hover:bg-white hover:text-zinc-600"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </td>
                       <td className={cn(cell, COL.total.cell, "font-medium", pay !== null && pay < 0 ? "text-rose-600" : "text-emerald-700")}>
                         {pay === null ? (
                           dash
-                        ) : work && work.lowDays > 0 ? (
-                          <Tip content={payBreakdown(work, ratesOf(p.id))}>
+                        ) : (work && work.lowDays > 0) || extra > 0 ? (
+                          <Tip content={payBreakdown(work, ratesOf(p.id), p.extras[w.key] ?? [])}>
                             <span className="cursor-help underline decoration-amber-500 decoration-dotted underline-offset-4">
                               {money(pay)}
                             </span>
@@ -345,6 +386,7 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                 })}
                 <td className={cn(daysCell, weekEdge, COL.days.cell)}>{season.days || dash}</td>
                 <td className={cn(cell, COL.sales.cell)}>{season.sales ? money(season.sales) : dash}</td>
+                <td className={cn(cell, COL.extras.cell, "text-emerald-700")}>{season.extras ? `+${money(season.extras)}` : dash}</td>
                 <td className={cn(cell, COL.total.cell, "font-semibold text-emerald-700")}>{season.pay ? money(season.pay) : dash}</td>
               </tr>
             );
@@ -356,6 +398,7 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
               <WeekCells key={weeks[i].key}>
                 <td className={cn(daysCell, weekEdge)}>{t.days || dash}</td>
                 <td className={cell}>{t.sales ? money(t.sales) : dash}</td>
+                <td className={cn(cell, "text-emerald-700")}>{t.extras ? `+${money(t.extras)}` : dash}</td>
                 <td className={cn(cell, "text-emerald-700")}>{t.pay ? money(t.pay) : dash}</td>
                 <td
                   className={cn(
@@ -369,30 +412,46 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
             ))}
             <td className={cn(daysCell, weekEdge)}>{grand.days || dash}</td>
             <td className={cell}>{grand.sales ? money(grand.sales) : dash}</td>
+            <td className={cn(cell, "text-emerald-700")}>{grand.extras ? `+${money(grand.extras)}` : dash}</td>
             <td className={cn(cell, "text-emerald-700")}>{grand.pay ? money(grand.pay) : dash}</td>
           </tr>
         </tbody>
       </table>
+      <ExtrasDialog
+        target={
+          extrasPerson && extrasWeek
+            ? { personId: extrasPerson.id, name: extrasPerson.name, week: extrasWeek.key, weekLabel: extrasWeek.label }
+            : null
+        }
+        extras={(extrasPerson && extrasWeek && extrasPerson.extras[extrasWeek.key]) || []}
+        paid={!!(extrasPerson && extrasWeek && extrasPerson.paid[extrasWeek.key])}
+        onClose={() => setExtrasFor(null)}
+      />
     </div>
   );
 }
 
-// Tooltip text for a week with days under the sales minimum
+// Tooltip text for a week with days under the sales minimum and/or extra payments
 function payBreakdown(
-  work: WeekWork,
-  r: { dailyBase: number | null; commissionPct: number | null; accommodation: number | null }
+  work: WeekWork | undefined,
+  r: { dailyBase: number | null; commissionPct: number | null; accommodation: number | null },
+  extras: PayrollExtra[]
 ) {
-  const parts = weeklyPayParts(work, r.dailyBase, r.commissionPct);
-  if (!parts) return "";
-  const normal = work.days - work.lowDays;
-  const lines = [
-    `${work.lowDays} day${work.lowDays === 1 ? "" : "s"} under ${money(LOW_DAY_SALES)}, base only: ${work.lowDays} × ${money(r.dailyBase)} = ${money(parts.lowDayPay)}`,
-  ];
-  if (normal > 0)
-    lines.push(
-      `${normal} other day${normal === 1 ? "" : "s"}: ${money(parts.base)} base + ${money(parts.commission)} commission`
-    );
-  if (r.accommodation) lines.push(`Accommodation: −${money(r.accommodation)}`);
+  const lines: string[] = [];
+  const parts = work && weeklyPayParts(work, r.dailyBase, r.commissionPct);
+  if (work && parts) {
+    const normal = work.days - work.lowDays;
+    if (work.lowDays > 0)
+      lines.push(
+        `${work.lowDays} day${work.lowDays === 1 ? "" : "s"} under ${money(LOW_DAY_SALES)}, base only: ${work.lowDays} × ${money(r.dailyBase)} = ${money(parts.lowDayPay)}`
+      );
+    if (normal > 0)
+      lines.push(
+        `${work.lowDays > 0 ? "other " : ""}${normal} day${normal === 1 ? "" : "s"}: ${money(parts.base)} base + ${money(parts.commission)} commission`
+      );
+    if (r.accommodation) lines.push(`Accommodation: −${money(r.accommodation)}`);
+  }
+  for (const x of extras) lines.push(`${x.reason}: +${money(x.amount)}`);
   return lines.join(" · ");
 }
 
@@ -402,6 +461,7 @@ function SubHeads({ withPaid = false }: { withPaid?: boolean }) {
     <>
       <th className={cn(sub, weekEdge, COL.days.head, "px-1")}>Days</th>
       <th className={cn(sub, COL.sales.head)}>Sales</th>
+      <th className={cn(sub, COL.extras.head)}>Extras</th>
       <th className={cn(sub, COL.total.head)}>Total</th>
       {withPaid && <th className={cn(sub, COL.paid.head)}>Paid</th>}
     </>

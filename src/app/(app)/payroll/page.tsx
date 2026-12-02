@@ -23,7 +23,7 @@ export default async function PayrollPage() {
     };
   });
 
-  const [employees, sales, paid] = await Promise.all([
+  const [employees, sales, paid, extras] = await Promise.all([
     prisma.employee.findMany({ orderBy: { fullName: "asc" } }),
     prisma.employeeSale.findMany({
       where: { dailySale: { date: { gte: seasonStart(), lte: seasonEnd() } } },
@@ -32,6 +32,10 @@ export default async function PayrollPage() {
     prisma.weeklyPayroll.findMany({
       where: { status: "paid" },
       select: { employeeId: true, weekStartDate: true, totalAmount: true, paidAt: true },
+    }),
+    prisma.payrollExtra.findMany({
+      where: { weekStart: { gte: seasonStart(), lte: seasonEnd() } },
+      orderBy: { createdAt: "asc" },
     }),
   ]);
 
@@ -46,6 +50,14 @@ export default async function PayrollPage() {
       paidAt: (p.paidAt ?? p.weekStartDate).toISOString(),
     };
 
+  const extrasBy: Record<string, PayrollPerson["extras"]> = {};
+  for (const x of extras)
+    ((extrasBy[x.employeeId] ??= {})[x.weekStart.toISOString().slice(0, 10)] ??= []).push({
+      id: x.id,
+      amount: x.amount,
+      reason: x.reason,
+    });
+
   const people: PayrollPerson[] = employees.map((e) => ({
     id: e.id,
     name: e.fullName,
@@ -54,13 +66,14 @@ export default async function PayrollPage() {
     accommodation: e.accommodation,
     work: work[e.id] ?? {},
     paid: paidBy[e.id] ?? {},
+    extras: extrasBy[e.id] ?? {},
   }));
 
   return (
     <>
       <PageHeader
         title="Weekly payroll"
-        description="Pay = daily base × days worked + commission % × own sales − accommodation, per Monday–Sunday week. A day under $500 in own sales pays the daily base only."
+        description="Pay = daily base × days worked + commission % × own sales + extra payments − accommodation, per Monday–Sunday week. A day under $500 in own sales pays the daily base only."
       />
       <PageBody>
         <Card>
@@ -71,7 +84,8 @@ export default async function PayrollPage() {
         <p className="mt-3 text-xs text-zinc-500">
           Days worked are days on a daily report ($0 days included). A day where the person sold under $500 pays their
           daily base only, with no commission; those weeks show the Total underlined, tap it for the breakdown.
-          Accommodation is taken off once a week, only in weeks the person worked. Click the pencil to change a person&apos;s rates, then the tick to save. Click the
+          Tap + in a week&apos;s Extras column to add a bonus or other extra payment (with a reason); tap the green
+          amount to see or remove them. Accommodation is taken off once a week, only in weeks the person worked. Click the pencil to change a person&apos;s rates, then the tick to save. Click the
           circle next to a week&apos;s pay to mark it paid: it&apos;s added to Expenses under Salaries, and removed
           again if you unmark it.
         </p>
