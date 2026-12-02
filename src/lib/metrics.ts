@@ -271,8 +271,8 @@ export function endOfDayWeeks(items: { date: Date; centre: string; amount: numbe
 export const DAILY_BASE_OPTIONS = [100, 150, 200] as const;
 export const COMMISSION_OPTIONS = [10, 15, 20, 25, 30] as const;
 
-// A day where the person's own sales stay under LOW_DAY_SALES pays their daily base only
-// (no commission for that day).
+// Each day pays one or the other, never both: own sales under LOW_DAY_SALES → the daily base;
+// LOW_DAY_SALES or more → commission % × that day's sales only (even if that's less than the base).
 export const LOW_DAY_SALES = 500;
 
 // lowDays / lowSales: the days under LOW_DAY_SALES and what was sold on them
@@ -307,13 +307,13 @@ export function weeklyWork(
   return out;
 }
 
-// Split of a week's pay; null when the rates aren't set or nothing was worked
+// Split of a week's pay; null when the rates aren't set or nothing was worked.
+// base: daily base for the days under the minimum; commission: on the days at or over it.
 export function weeklyPayParts(work: WeekWork | undefined, dailyBase: number | null, commissionPct: number | null) {
   if (!work || dailyBase === null || commissionPct === null) return null;
   return {
-    base: dailyBase * (work.days - work.lowDays),
+    base: dailyBase * work.lowDays,
     commission: (commissionPct / 100) * (work.sales - work.lowSales),
-    lowDayPay: dailyBase * work.lowDays,
   };
 }
 
@@ -329,5 +329,5 @@ export function weeklyPay(
 ) {
   const parts = weeklyPayParts(work, dailyBase, commissionPct);
   if (!parts) return null;
-  return parts.base + parts.commission + parts.lowDayPay - (accommodation ?? 0);
+  return parts.base + parts.commission - (accommodation ?? 0);
 }

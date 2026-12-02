@@ -368,7 +368,7 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
                       <td className={cn(cell, COL.total.cell, "font-medium", pay !== null && pay < 0 ? "text-rose-600" : "text-emerald-700")}>
                         {pay === null ? (
                           dash
-                        ) : (work && work.lowDays > 0) || extra > 0 ? (
+                        ) : work || extra > 0 ? (
                           <Tip content={payBreakdown(work, ratesOf(p.id), p.extras[w.key] ?? [])}>
                             <span className="cursor-help underline decoration-amber-500 decoration-dotted underline-offset-4">
                               {money(pay)}
@@ -441,13 +441,14 @@ function payBreakdown(
   const parts = work && weeklyPayParts(work, r.dailyBase, r.commissionPct);
   if (work && parts) {
     const normal = work.days - work.lowDays;
+    const plural = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
     if (work.lowDays > 0)
       lines.push(
-        `${work.lowDays} day${work.lowDays === 1 ? "" : "s"} under ${money(LOW_DAY_SALES)}, base only: ${work.lowDays} × ${money(r.dailyBase)} = ${money(parts.lowDayPay)}`
+        `${plural(work.lowDays)} under ${money(LOW_DAY_SALES)}, base: ${work.lowDays} × ${money(r.dailyBase)} = ${money(parts.base)}`
       );
     if (normal > 0)
       lines.push(
-        `${work.lowDays > 0 ? "other " : ""}${normal} day${normal === 1 ? "" : "s"}: ${money(parts.base)} base + ${money(parts.commission)} commission`
+        `${plural(normal)} at ${money(LOW_DAY_SALES)}+, commission: ${r.commissionPct}% × ${money(work.sales - work.lowSales)} = ${money(parts.commission)}`
       );
     if (r.accommodation) lines.push(`Accommodation: −${money(r.accommodation)}`);
   }

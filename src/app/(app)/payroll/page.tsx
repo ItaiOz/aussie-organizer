@@ -73,7 +73,7 @@ export default async function PayrollPage() {
     <>
       <PageHeader
         title="Weekly payroll"
-        description="Pay = daily base × days worked + commission % × own sales + extra payments − accommodation, per Monday–Sunday week. A day under $500 in own sales pays the daily base only."
+        description="Each day pays one or the other: own sales under $500 → the daily base; $500 or more → commission % × that day's sales (no base). Week = the days + extra payments − accommodation, Monday–Sunday."
       />
       <PageBody>
         <Card>
@@ -83,7 +83,8 @@ export default async function PayrollPage() {
         </Card>
         <p className="mt-3 text-xs text-zinc-500">
           Days worked are days on a daily report ($0 days included). A day where the person sold under $500 pays their
-          daily base only, with no commission; those weeks show the Total underlined, tap it for the breakdown.
+          daily base; a day of $500 or more pays commission on that day&apos;s sales only, with no base. Tap a Total
+          for the breakdown.
           Tap + in a week&apos;s Extras column to add a bonus or other extra payment (with a reason); tap the green
           amount to see or remove them. Accommodation is taken off once a week, only in weeks the person worked. Click the pencil to change a person&apos;s rates, then the tick to save. Click the
           circle next to a week&apos;s pay to mark it paid: it&apos;s added to Expenses under Salaries, and removed

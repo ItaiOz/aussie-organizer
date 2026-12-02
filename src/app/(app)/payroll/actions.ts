@@ -83,8 +83,8 @@ export async function setPaid(employeeId: string, weekStart: string, paid: boole
 
   const amounts = {
     weekEndDate: end,
-    // Base for every day worked; commission only on days at or over the sales minimum
-    baseAmount: parts ? parts.base + parts.lowDayPay : 0,
+    // Base for days under the sales minimum; commission (only) for days at or over it
+    baseAmount: parts?.base ?? 0,
     salesTotal: work?.sales ?? 0,
     commissionAmount: parts?.commission ?? 0,
     bonusAmount: extraTotal,
