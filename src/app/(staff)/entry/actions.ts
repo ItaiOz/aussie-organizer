@@ -42,6 +42,7 @@ function validate(args: StaffEntryInput, tzOffset: number): string | null {
   for (const n of [args.cashAmount, args.cardAmount, args.refundAmount]) {
     if (isNaN(n) || n < 0) return "Amounts must be non-negative";
   }
+  if (args.employeeSales.length === 0) return "Add at least one salesperson";
   for (const es of args.employeeSales) {
     if (!es.employeeId || isNaN(es.amount) || es.amount < 0) return "Check the salespeople rows";
   }

@@ -122,7 +122,11 @@ export function SaleFormDialog({ centers, employees }: { centers: Center[]; empl
                 toast.error("Pick a center");
                 return;
               }
-              // Same rules as the staff screen: a chosen salesperson needs an amount ($0 is allowed)
+              // Same rules as the staff screen: at least one salesperson, each with an amount ($0 is allowed)
+              if (!rows.some((r) => r.employeeId)) {
+                toast.error("Add at least one salesperson");
+                return;
+              }
               if (rows.some((r) => r.employeeId && r.amount.trim() === "")) {
                 toast.error("Enter an amount for each salesperson ($0 is fine)");
                 return;

@@ -24,6 +24,8 @@ export async function saveDailySale(args: {
 }) {
   if (!args.centerId) return { ok: false, error: "Pick a center" } as const;
   if (!args.date) return { ok: false, error: "Date required" } as const;
+  if (args.employeeSales.length === 0 || args.employeeSales.some((es) => !es.employeeId))
+    return { ok: false, error: "Add at least one salesperson" } as const;
   for (const n of [args.cashAmount, args.cardAmount, args.refundAmount]) {
     if (isNaN(n) || n < 0) return { ok: false, error: "Amounts must be non-negative" } as const;
   }

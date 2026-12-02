@@ -23,6 +23,7 @@ const PAYER_DOT: Record<string, string> = {
   "Moshe and Eitan": "bg-violet-500",
   Eitan: "bg-emerald-500",
   Moshe: "bg-amber-500",
+  Cash: "bg-lime-500",
 };
 
 type ExpenseRow = {
@@ -132,7 +133,8 @@ export default async function ExpensesPage() {
   });
   const grand = { allTime: totals.reduce((s, t) => s + t.allTime, 0) };
 
-  // Who paid: the fixed list, then anything else in the data (e.g. "Cash" for end-of-day lines)
+  // Who paid: the fixed list, then anything else in the data. "Cash" covers both cash expenses entered here
+  // and end-of-day expenses taken out of a centre's cash.
   const payers = [
     ...EXPENSE_PAID_BY,
     ...Array.from(new Set(expenses.map((e) => e.paidBy))).filter(
@@ -145,7 +147,7 @@ export default async function ExpensesPage() {
       const allTime = rows.reduce((s, e) => s + e.amount, 0);
       return {
         id: payer,
-        payer: payer === "Cash" ? "Cash (end-of-day)" : payer,
+        payer,
         allTime: allTime || null,
         share: grand.allTime > 0 && allTime ? allTime / grand.allTime : null,
       };

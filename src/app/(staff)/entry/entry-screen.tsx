@@ -102,12 +102,20 @@ export function EntryScreen({
   // A salesperson row counts once either field is filled; both are then required.
   const missingAmount = (r: SaleRow) => !!r.employeeId && r.amount.trim() === "";
   const missingPerson = (r: SaleRow) => !r.employeeId && r.amount.trim() !== "";
+  // Every report needs at least one salesperson; when none is picked, the first row is flagged
+  const noSalesperson = !saleRows.some((r) => r.employeeId);
+  const personError = (r: SaleRow) => missingPerson(r) || (noSalesperson && r.key === saleRows[0]?.key);
 
   const onSubmit = () =>
     startTransition(async () => {
       if (!date) return;
       if (date > deviceToday()) {
         toast.error("You can't report sales for a future date");
+        return;
+      }
+      if (noSalesperson) {
+        setShowErrors(true);
+        toast.error("Add at least one salesperson");
         return;
       }
       if (saleRows.some(missingAmount)) {
@@ -200,8 +208,8 @@ export function EntryScreen({
                     onValueChange={(v) => setSaleRows((rs) => rs.map((r) => (r.key === row.key ? { ...r, employeeId: v } : r)))}
                   >
                     <SelectTrigger
-                      aria-invalid={showErrors && missingPerson(row)}
-                      className={showErrors && missingPerson(row) ? "border-red-500" : undefined}
+                      aria-invalid={showErrors && personError(row)}
+                      className={showErrors && personError(row) ? "border-red-500" : undefined}
                     >
                       <SelectValue placeholder="Select employee" />
                     </SelectTrigger>
