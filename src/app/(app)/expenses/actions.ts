@@ -1,7 +1,7 @@
 "use server";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { dateOnlyUTC } from "@/lib/format";
+import { dateOnlyUTC, wholeDollars } from "@/lib/format";
 import { EXPENSE_CATEGORIES, EXPENSE_PAID_BY } from "./categories";
 
 type ExpenseInput = {
@@ -15,7 +15,7 @@ type ExpenseInput = {
 
 function validate(args: ExpenseInput): string | null {
   if (!args.title.trim()) return "Title required";
-  if (isNaN(args.amount) || args.amount <= 0) return "Amount must be positive";
+  if (isNaN(args.amount) || wholeDollars(args.amount) <= 0) return "Amount must be at least $1";
   if (!(EXPENSE_CATEGORIES as readonly string[]).includes(args.category)) return "Pick a category";
   if (!(EXPENSE_PAID_BY as readonly string[]).includes(args.paidBy)) return "Pick who paid";
   if (!args.datePaid) return "Date required";
@@ -25,7 +25,7 @@ function validate(args: ExpenseInput): string | null {
 function toData(args: ExpenseInput) {
   return {
     title: args.title.trim(),
-    amount: args.amount,
+    amount: wholeDollars(args.amount),
     category: args.category,
     paidBy: args.paidBy,
     datePaid: dateOnlyUTC(args.datePaid),

@@ -61,8 +61,8 @@ export function SaleFormDialog({ centers, employees }: { centers: Center[]; empl
       if (cancelled) return;
       if (existing) {
         setIsEditing(true);
-        setCash(existing.cashAmount > 0 ? String(existing.cashAmount) : "");
-        setCard(existing.cardAmount > 0 ? String(existing.cardAmount) : "");
+        setCash(String(existing.cashAmount));
+        setCard(String(existing.cardAmount));
         setRefund(existing.refundAmount > 0 ? String(existing.refundAmount) : "");
         setNotes(existing.notes ?? "");
         setRows(
@@ -123,6 +123,10 @@ export function SaleFormDialog({ centers, employees }: { centers: Center[]; empl
                 return;
               }
               // Same rules as the staff screen: at least one salesperson, each with an amount ($0 is allowed)
+              if (cash.trim() === "" || card.trim() === "") {
+                toast.error("Enter the cash and card amounts (0 if none)");
+                return;
+              }
               if (!rows.some((r) => r.employeeId)) {
                 toast.error("Add at least one salesperson");
                 return;
@@ -138,8 +142,8 @@ export function SaleFormDialog({ centers, employees }: { centers: Center[]; empl
               const res = await saveDailySale({
                 centerId,
                 date,
-                cashAmount: Number(cash || 0),
-                cardAmount: Number(card || 0),
+                cashAmount: Number(cash),
+                cardAmount: Number(card),
                 refundAmount: Number(refund || 0),
                 notes: notes.trim() || null,
                 employeeSales: rows
@@ -181,12 +185,12 @@ export function SaleFormDialog({ centers, employees }: { centers: Center[]; empl
 
           <div className="grid grid-cols-3 gap-3">
             <div className="space-y-2">
-              <Label htmlFor="cash">Cash</Label>
-              <Input id="cash" type="number" min="0" step="0.01" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="0.00" />
+              <Label htmlFor="cash">Cash *</Label>
+              <Input id="cash" type="number" min="0" step="0.01" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="Enter" />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="card">Card</Label>
-              <Input id="card" type="number" min="0" step="0.01" value={card} onChange={(e) => setCard(e.target.value)} placeholder="0.00" />
+              <Label htmlFor="card">Card *</Label>
+              <Input id="card" type="number" min="0" step="0.01" value={card} onChange={(e) => setCard(e.target.value)} placeholder="Enter" />
             </div>
             <div className="space-y-2">
               <Label htmlFor="refund" className="text-red-600">Refund</Label>

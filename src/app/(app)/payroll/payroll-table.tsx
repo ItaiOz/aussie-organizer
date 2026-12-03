@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Check, Circle, CircleAlert, CircleCheck, House, Pencil, Plus, X } from "lucide-react";
+import { Check, Circle, CircleAlert, CircleCheck, Download, House, Pencil, Plus, X } from "lucide-react";
 import { Tip } from "@/components/tip";
 import { money, moneyCents } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -10,13 +10,13 @@ import {
   ACCOMMODATION_MIN,
   COMMISSION_OPTIONS,
   DAILY_BASE_OPTIONS,
-  LOW_DAY_SALES,
   weeklyPay,
   weeklyPayParts,
   type WeekWork,
 } from "@/lib/metrics";
 import { setPaid, updateRates } from "./actions";
 import { ExtrasDialog, type PayrollExtra } from "./extras-dialog";
+import { ExportDialog } from "./export-dialog";
 
 export type PayrollWeek = { key: string; label: string; future: boolean; current: boolean };
 export type PayrollPerson = {
@@ -106,7 +106,18 @@ function PaidButton({
   );
 }
 
-export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: PayrollPerson[] }) {
+export function PayrollTable({
+  weeks,
+  people,
+  exportFrom,
+  exportTo,
+}: {
+  weeks: PayrollWeek[];
+  people: PayrollPerson[];
+  exportFrom: string;
+  exportTo: string;
+}) {
+  const [exportFor, setExportFor] = useState<{ id: string; name: string } | null>(null);
   type Rates = { dailyBase: number | null; commissionPct: number | null; accommodation: number | null };
   // Saved rates are locked; a row becomes editable only after its edit button is clicked, and saves on the tick.
   const [rates, setRates] = useState<Record<string, Rates>>(() =>
@@ -236,7 +247,20 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
             const editing = p.id in drafts;
             return (
               <tr key={p.id} data-payroll-row={p.id} className="border-b border-zinc-100 hover:bg-zinc-50">
-                <td className="sticky left-0 z-10 shadow-[1px_0_0_0_#e4e4e7] bg-white px-2 py-2 font-medium whitespace-nowrap">{p.name}</td>
+                <td className="sticky left-0 z-10 shadow-[1px_0_0_0_#e4e4e7] bg-white px-2 py-2 font-medium whitespace-nowrap">
+                  <div className="flex items-center justify-between gap-1">
+                    {p.name}
+                    <button
+                      type="button"
+                      onClick={() => setExportFor({ id: p.id, name: p.name })}
+                      aria-label={`Export payroll for ${p.name}`}
+                      title="Export to Excel"
+                      className={cn(iconButton, "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700")}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </td>
                 <td className="px-2 py-2 whitespace-nowrap">
                   <div className="flex items-center gap-1">
                     {editing ? (
@@ -427,11 +451,12 @@ export function PayrollTable({ weeks, people }: { weeks: PayrollWeek[]; people: 
         paid={!!(extrasPerson && extrasWeek && extrasPerson.paid[extrasWeek.key])}
         onClose={() => setExtrasFor(null)}
       />
+      <ExportDialog person={exportFor} defaultFrom={exportFrom} defaultTo={exportTo} onClose={() => setExportFor(null)} />
     </div>
   );
 }
 
-// Tooltip text for a week with days under the sales minimum and/or extra payments
+// Tooltip text: commission days, base days, accommodation and extra payments
 function payBreakdown(
   work: WeekWork | undefined,
   r: { dailyBase: number | null; commissionPct: number | null; accommodation: number | null },
@@ -440,15 +465,14 @@ function payBreakdown(
   const lines: string[] = [];
   const parts = work && weeklyPayParts(work, r.dailyBase, r.commissionPct);
   if (work && parts) {
-    const normal = work.days - work.lowDays;
     const plural = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
-    if (work.lowDays > 0)
+    if (parts.commissionDays > 0)
       lines.push(
-        `${plural(work.lowDays)} under ${money(LOW_DAY_SALES)}, base: ${work.lowDays} × ${money(r.dailyBase)} = ${money(parts.base)}`
+        `${plural(parts.commissionDays)} on commission: ${r.commissionPct}% × ${money(parts.commissionSales)} = ${money(parts.commission)}`
       );
-    if (normal > 0)
+    if (parts.baseDays > 0)
       lines.push(
-        `${plural(normal)} at ${money(LOW_DAY_SALES)}+, commission: ${r.commissionPct}% × ${money(work.sales - work.lowSales)} = ${money(parts.commission)}`
+        `${plural(parts.baseDays)} where commission was under the base, base: ${parts.baseDays} × ${money(r.dailyBase)} = ${money(parts.base)}`
       );
     if (r.accommodation) lines.push(`Accommodation: −${money(r.accommodation)}`);
   }

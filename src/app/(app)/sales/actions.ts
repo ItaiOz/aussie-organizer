@@ -1,7 +1,7 @@
 "use server";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { dateOnlyUTC } from "@/lib/format";
+import { dateOnlyUTC, wholeDollars } from "@/lib/format";
 
 export async function getDailySale(centerId: string, dateStr: string) {
   if (!centerId || !dateStr) return null;
@@ -38,15 +38,15 @@ export async function saveDailySale(args: {
       create: {
         centerId: args.centerId,
         date,
-        cashAmount: args.cashAmount,
-        cardAmount: args.cardAmount,
-        refundAmount: args.refundAmount,
+        cashAmount: wholeDollars(args.cashAmount),
+        cardAmount: wholeDollars(args.cardAmount),
+        refundAmount: wholeDollars(args.refundAmount),
         notes: args.notes,
       },
       update: {
-        cashAmount: args.cashAmount,
-        cardAmount: args.cardAmount,
-        refundAmount: args.refundAmount,
+        cashAmount: wholeDollars(args.cashAmount),
+        cardAmount: wholeDollars(args.cardAmount),
+        refundAmount: wholeDollars(args.refundAmount),
         notes: args.notes,
       },
     });
@@ -56,7 +56,7 @@ export async function saveDailySale(args: {
         data: args.employeeSales.map((es) => ({
           dailySaleId: sale.id,
           employeeId: es.employeeId,
-          amount: es.amount,
+          amount: wholeDollars(es.amount),
         })),
       });
     }

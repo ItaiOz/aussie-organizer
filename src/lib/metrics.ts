@@ -271,12 +271,16 @@ export function endOfDayWeeks(items: { date: Date; centre: string; amount: numbe
 export const DAILY_BASE_OPTIONS = [100, 150, 200] as const;
 export const COMMISSION_OPTIONS = [10, 15, 20, 25, 30] as const;
 
-// Each day pays one or the other, never both: own sales under LOW_DAY_SALES → the daily base;
-// LOW_DAY_SALES or more → commission % × that day's sales only (even if that's less than the base).
-export const LOW_DAY_SALES = 500;
+// Each day worked pays commission % × that day's own sales, or the daily base if that's higher. Never both.
+export function dayPay(sales: number, dailyBase: number, commissionPct: number) {
+  const commission = (commissionPct / 100) * sales;
+  return commission < dailyBase
+    ? { pay: dailyBase, kind: "base" as const }
+    : { pay: commission, kind: "commission" as const };
+}
 
-// lowDays / lowSales: the days under LOW_DAY_SALES and what was sold on them
-export type WeekWork = { days: number; sales: number; lowDays: number; lowSales: number };
+// daySales: own sales on each day worked that week (summed across reports)
+export type WeekWork = { days: number; sales: number; daySales: number[] };
 
 export function weeklyWork(
   sales: { employeeId: string; date: Date; amount: number }[],
@@ -294,13 +298,10 @@ export function weeklyWork(
   const out: Record<string, Record<string, WeekWork>> = {};
   for (const [id, weeks] of Object.entries(perDay))
     for (const [week, days] of Object.entries(weeks)) {
-      const w: WeekWork = { days: days.size, sales: 0, lowDays: 0, lowSales: 0 };
+      const w: WeekWork = { days: days.size, sales: 0, daySales: [] };
       for (const amount of days.values()) {
         w.sales += amount;
-        if (amount < LOW_DAY_SALES) {
-          w.lowDays += 1;
-          w.lowSales += amount;
-        }
+        w.daySales.push(amount);
       }
       (out[id] ??= {})[week] = w;
     }
@@ -308,13 +309,23 @@ export function weeklyWork(
 }
 
 // Split of a week's pay; null when the rates aren't set or nothing was worked.
-// base: daily base for the days under the minimum; commission: on the days at or over it.
+// base: days where the commission was under the daily base (baseDays); commission: the other days.
 export function weeklyPayParts(work: WeekWork | undefined, dailyBase: number | null, commissionPct: number | null) {
   if (!work || dailyBase === null || commissionPct === null) return null;
-  return {
-    base: dailyBase * work.lowDays,
-    commission: (commissionPct / 100) * (work.sales - work.lowSales),
-  };
+  let baseDays = 0;
+  let commissionDays = 0;
+  let commissionSales = 0;
+  let commission = 0;
+  for (const amount of work.daySales) {
+    const d = dayPay(amount, dailyBase, commissionPct);
+    if (d.kind === "base") baseDays += 1;
+    else {
+      commissionDays += 1;
+      commissionSales += amount;
+      commission += d.pay;
+    }
+  }
+  return { base: dailyBase * baseDays, commission, baseDays, commissionDays, commissionSales };
 }
 
 export const ACCOMMODATION_MIN = 0;

@@ -1,7 +1,7 @@
 "use server";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { dateOnlyUTC } from "@/lib/format";
+import { dateOnlyUTC, wholeDollars } from "@/lib/format";
 import { Prisma } from "@prisma/client";
 import { getOwnedIds, saveOwnedIds } from "./session-entries";
 
@@ -47,7 +47,7 @@ function validate(args: StaffEntryInput, tzOffset: number): string | null {
     if (!es.employeeId || isNaN(es.amount) || es.amount < 0) return "Check the salespeople rows";
   }
   for (const ex of args.expenses) {
-    if (!ex.title.trim() || isNaN(ex.amount) || ex.amount <= 0) return "Each expense needs a title and a positive amount";
+    if (!ex.title.trim() || isNaN(ex.amount) || wholeDollars(ex.amount) <= 0) return "Each expense needs a title and a positive amount";
   }
   return null;
 }
@@ -71,20 +71,20 @@ export async function submitEntry(args: StaffEntryInput, tzOffset: number) {
         data: {
           centerId: args.centerId,
           date,
-          cashAmount: args.cashAmount,
-          cardAmount: args.cardAmount,
-          refundAmount: args.refundAmount,
+          cashAmount: wholeDollars(args.cashAmount),
+          cardAmount: wholeDollars(args.cardAmount),
+          refundAmount: wholeDollars(args.refundAmount),
           notes: args.notes,
         },
       });
       if (args.employeeSales.length > 0) {
         await tx.employeeSale.createMany({
-          data: args.employeeSales.map((es) => ({ dailySaleId: created.id, employeeId: es.employeeId, amount: es.amount })),
+          data: args.employeeSales.map((es) => ({ dailySaleId: created.id, employeeId: es.employeeId, amount: wholeDollars(es.amount) })),
         });
       }
       if (args.expenses.length > 0) {
         await tx.dailySaleExpense.createMany({
-          data: args.expenses.map((ex) => ({ dailySaleId: created.id, title: ex.title.trim(), amount: ex.amount })),
+          data: args.expenses.map((ex) => ({ dailySaleId: created.id, title: ex.title.trim(), amount: wholeDollars(ex.amount) })),
         });
       }
       return created;
@@ -114,9 +114,9 @@ export async function updateMyEntry(id: string, args: StaffEntryInput, tzOffset:
         data: {
           centerId: args.centerId,
           date,
-          cashAmount: args.cashAmount,
-          cardAmount: args.cardAmount,
-          refundAmount: args.refundAmount,
+          cashAmount: wholeDollars(args.cashAmount),
+          cardAmount: wholeDollars(args.cardAmount),
+          refundAmount: wholeDollars(args.refundAmount),
           notes: args.notes,
         },
       });
@@ -124,12 +124,12 @@ export async function updateMyEntry(id: string, args: StaffEntryInput, tzOffset:
       await tx.dailySaleExpense.deleteMany({ where: { dailySaleId: id } });
       if (args.employeeSales.length > 0) {
         await tx.employeeSale.createMany({
-          data: args.employeeSales.map((es) => ({ dailySaleId: id, employeeId: es.employeeId, amount: es.amount })),
+          data: args.employeeSales.map((es) => ({ dailySaleId: id, employeeId: es.employeeId, amount: wholeDollars(es.amount) })),
         });
       }
       if (args.expenses.length > 0) {
         await tx.dailySaleExpense.createMany({
-          data: args.expenses.map((ex) => ({ dailySaleId: id, title: ex.title.trim(), amount: ex.amount })),
+          data: args.expenses.map((ex) => ({ dailySaleId: id, title: ex.title.trim(), amount: wholeDollars(ex.amount) })),
         });
       }
     });

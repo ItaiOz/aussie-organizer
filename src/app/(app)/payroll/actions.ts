@@ -115,7 +115,7 @@ export async function addExtra(employeeId: string, weekStart: string, amount: nu
   if (!(await canManagePayroll())) return { ok: false, error: "Not allowed" } as const;
   const start = dateOnlyUTC(weekStart);
   if (isNaN(start.getTime()) || start.getUTCDay() !== 1) return { ok: false, error: "Not a valid week" } as const;
-  const value = Math.round(amount * 100) / 100;
+  const value = Math.round(amount); // whole dollars
   if (!Number.isFinite(value) || value <= 0 || value > 100000) return { ok: false, error: "Enter an amount above $0" } as const;
   const why = reason.trim().slice(0, 200);
   if (!why) return { ok: false, error: "Add a reason" } as const;

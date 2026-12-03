@@ -63,3 +63,6 @@ export function businessDateUTC(at: Date) {
 export function businessHour() {
   return Number(new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Brisbane", hour: "numeric", hourCycle: "h23" }).format(new Date()));
 }
+
+// Amounts are stored in whole dollars: forms accept cents, saving rounds half up ($97.50 → $98, $97.49 → $97)
+export const wholeDollars = (n: number) => Math.round(n);

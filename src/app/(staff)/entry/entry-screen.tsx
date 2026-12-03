@@ -82,8 +82,8 @@ export function EntryScreen({
     setEditingId(s.id);
     setCenterId(s.centerId);
     setPickedDate(s.date);
-    setCash(s.cashAmount > 0 ? String(s.cashAmount) : "");
-    setCard(s.cardAmount > 0 ? String(s.cardAmount) : "");
+    setCash(String(s.cashAmount));
+    setCard(String(s.cardAmount));
     setRefund(s.refundAmount > 0 ? String(s.refundAmount) : "");
     setNotes(s.notes ?? "");
     setSaleRows(
@@ -113,6 +113,12 @@ export function EntryScreen({
         toast.error("You can't report sales for a future date");
         return;
       }
+      // Cash and card are required ($0 is fine, but it has to be typed)
+      if (cash.trim() === "" || card.trim() === "") {
+        setShowErrors(true);
+        toast.error("Enter the cash and card amounts (0 if none)");
+        return;
+      }
       if (noSalesperson) {
         setShowErrors(true);
         toast.error("Add at least one salesperson");
@@ -131,8 +137,8 @@ export function EntryScreen({
       const input: StaffEntryInput = {
         centerId,
         date,
-        cashAmount: Number(cash || 0),
-        cardAmount: Number(card || 0),
+        cashAmount: Number(cash),
+        cardAmount: Number(card),
         refundAmount: Number(refund || 0),
         notes: notes.trim() || null,
         employeeSales: saleRows
@@ -248,12 +254,14 @@ export function EntryScreen({
 
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-2">
-                <Label htmlFor="cash">Cash</Label>
-                <Input id="cash" type="number" min="0" step="0.01" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="0.00" />
+                <Label htmlFor="cash">Cash *</Label>
+                <Input id="cash" type="number" min="0" step="0.01" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="Enter"
+                  aria-invalid={showErrors && cash.trim() === ""} className={showErrors && cash.trim() === "" ? "border-red-500" : undefined} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="card">Credit</Label>
-                <Input id="card" type="number" min="0" step="0.01" inputMode="decimal" value={card} onChange={(e) => setCard(e.target.value)} placeholder="0.00" />
+                <Label htmlFor="card">Credit *</Label>
+                <Input id="card" type="number" min="0" step="0.01" inputMode="decimal" value={card} onChange={(e) => setCard(e.target.value)} placeholder="Enter"
+                  aria-invalid={showErrors && card.trim() === ""} className={showErrors && card.trim() === "" ? "border-red-500" : undefined} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="refund" className="text-red-600">Refunds</Label>
