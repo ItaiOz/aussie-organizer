@@ -31,7 +31,7 @@ export default async function PayrollPage() {
     }),
     prisma.weeklyPayroll.findMany({
       where: { status: "paid" },
-      select: { employeeId: true, weekStartDate: true, totalAmount: true, paidAt: true },
+      select: { employeeId: true, weekStartDate: true, totalAmount: true, paidAt: true, paymentMethod: true },
     }),
     prisma.payrollExtra.findMany({
       where: { weekStart: { gte: seasonStart(), lte: seasonEnd() } },
@@ -48,6 +48,7 @@ export default async function PayrollPage() {
     (paidBy[p.employeeId] ??= {})[p.weekStartDate.toISOString().slice(0, 10)] = {
       amount: p.totalAmount,
       paidAt: (p.paidAt ?? p.weekStartDate).toISOString(),
+      method: p.paymentMethod === "cash" ? "cash" : "account",
     };
 
   const extrasBy: Record<string, PayrollPerson["extras"]> = {};

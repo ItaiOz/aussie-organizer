@@ -13,10 +13,10 @@ import {
 import { money } from "@/lib/format";
 
 // Ranked bars, largest first, one value per label (expense categories, salespeople).
-// Vertical bars on wider screens, horizontal on phones.
+// Categories: horizontal bars, names on the left (or vertical bars with `vertical`).
+// People: vertical bars on wider screens, horizontal on phones.
 // One hue per chart; paired charts use validated slots 1 and 2 so they read as different measures.
 const COLORS = { blue: "#2a78d6", orange: "#eb6834" } as const;
-const MAX_CHARS = 10;
 
 type Row = { name: string; value: number };
 
@@ -32,32 +32,11 @@ const usePhone = () => useSyncExternalStore(subscribe, () => window.matchMedia(P
 const fmt = (kind: "money" | "percent", v: number) =>
   kind === "money" ? money(v) : `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
 const axisFmt = (kind: "money" | "percent", v: number) =>
-  kind === "money" ? `$${Math.round(v / 1000)}k` : `${Math.round(v * 100)}%`;
-
-// Wrap a label into short lines; hyphenate any single word longer than a line.
-function wrapLabel(text: string) {
-  const lines: string[] = [];
-  let line = "";
-  for (let word of text.split(" ")) {
-    while (word.length > MAX_CHARS) {
-      if (line) {
-        lines.push(line);
-        line = "";
-      }
-      const cut = Math.ceil(word.length / 2);
-      lines.push(word.slice(0, cut) + "-");
-      word = word.slice(cut);
-    }
-    if (line && (line + " " + word).length > MAX_CHARS) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = line ? line + " " + word : word;
-    }
-  }
-  if (line) lines.push(line);
-  return lines;
-}
+  kind === "money"
+    ? v >= 10000
+      ? `$${Math.round(v / 1000)}k`
+      : `$${v.toLocaleString("en-AU", { maximumFractionDigits: 0 })}` // small values: $500, $1,000 (not "$1k" twice)
+    : `${Math.round(v * 100)}%`;
 
 // Value written bottom-to-top inside the bar; bars too short for the text get it just above instead.
 function VerticalLabel({ x, y, width, height, text }: { x: number; y: number; width: number; height: number; text: string }) {
@@ -81,39 +60,24 @@ function VerticalLabel({ x, y, width, height, text }: { x: number; y: number; wi
   );
 }
 
-function WrappedTick({
+// Horizontal bar: name inside the bar, amount just past its end. A bar too short for its name gets
+// the name just past the end instead, then the amount.
+// Names shown vertically under the bars (used for people, where many labels sit side by side)
+function VerticalTick({
   x,
   y,
   payload,
+  show = (v) => v,
 }: {
   x?: number;
   y?: number;
   payload?: { value: string };
+  show?: (name: string) => string;
 }) {
-  const lines = wrapLabel(payload?.value ?? "");
-  return (
-    <text
-      x={x}
-      y={(y ?? 0) + 12}
-      textAnchor="middle"
-      fontSize={11}
-      fill="#52525b"
-    >
-      {lines.map((l, i) => (
-        <tspan key={i} x={x} dy={i ? 13 : 0}>
-          {l}
-        </tspan>
-      ))}
-    </text>
-  );
-}
-
-// Names shown vertically under the bars (used for people, where many labels sit side by side)
-function VerticalTick({ x, y, payload }: { x?: number; y?: number; payload?: { value: string } }) {
   const ty = (y ?? 0) + 6;
   return (
     <text x={x} y={ty} transform={`rotate(-90 ${x} ${ty})`} textAnchor="end" dominantBaseline="central" fontSize={11} fill="#52525b">
-      {payload?.value}
+      {show(payload?.value ?? "")}
     </text>
   );
 }
@@ -124,6 +88,7 @@ export function RankedBarChart({
   label,
   color,
   people = false,
+  vertical = false,
 }: {
   data: Row[];
   kind: "money" | "percent";
@@ -131,6 +96,8 @@ export function RankedBarChart({
   color: keyof typeof COLORS;
   // People mode: first names only (full name if two share a first name), shown vertically
   people?: boolean;
+  // Always vertical bars, phones included: names written up the bars, amounts underneath
+  vertical?: boolean;
 }) {
   const sorted = data
     .filter((d) => d.value > 0)
@@ -146,7 +113,10 @@ export function RankedBarChart({
   };
   const rows = sorted.map((d) => ({ ...d, name: shortName(d.name), fullName: d.name }));
   const fullNameOf = (short: string) => rows.find((r) => r.name === short)?.fullName ?? short;
-  const longest = Math.max(...rows.map((r) => r.name.length), 1);
+  const valueOf = (name: string) => fmt(kind, rows.find((r) => r.name === name)?.value ?? 0);
+  // Vertical mode swaps them: the amount is the label under the bar, the name sits on the bar
+  const under = (name: string) => (vertical ? valueOf(name) : name);
+  const longest = Math.max(...rows.map((r) => under(r.name).length), 1);
   const phone = usePhone();
   if (rows.length === 0)
     return <p className="text-sm text-zinc-500">Nothing to show yet.</p>;
@@ -158,7 +128,7 @@ export function RankedBarChart({
       formatter={(v) => [fmt(kind, Number(v)), label]}
     />
   );
-  if (phone) {
+  if (!vertical && (phone || !people)) {
     return (
       <div style={{ height: rows.length * 34 + 16 }}>
         <ResponsiveContainer width="100%" height="100%">
@@ -167,7 +137,7 @@ export function RankedBarChart({
             <YAxis
               type="category"
               dataKey="name"
-              width={112}
+              width={phone ? 112 : 136}
               interval={0}
               tick={{ fontSize: 11, fill: "#52525b" }}
               axisLine={false}
@@ -203,8 +173,8 @@ export function RankedBarChart({
           <XAxis
             dataKey="name"
             interval={0}
-            height={people ? Math.ceil(longest * 6.5) + 14 : 54}
-            tick={people ? <VerticalTick /> : <WrappedTick />}
+            height={Math.ceil(longest * 6.5) + 14}
+            tick={<VerticalTick show={under} />}
             axisLine={false}
             tickLine={false}
           />
@@ -225,7 +195,7 @@ export function RankedBarChart({
                   y={Number(p.y)}
                   width={Number(p.width)}
                   height={Number(p.height)}
-                  text={fmt(kind, Number(p.value))}
+                  text={vertical ? (rows[Number(p.index)]?.name ?? "") : fmt(kind, Number(p.value))}
                 />
               )}
             />

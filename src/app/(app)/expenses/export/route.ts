@@ -7,7 +7,7 @@ import { salaryExpenseLines } from "../salaries";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
   const session = await auth();
   const role = (session?.user as { role?: string } | undefined)?.role;
   if (!session?.user || role === "staff") return new Response("Unauthorized", { status: 401 });
@@ -18,7 +18,14 @@ export async function GET() {
     endOfDayExpenseLines(),
     salaryExpenseLines(),
   ]);
-  const expenses = [...manual, ...endOfDay, ...salaries].sort((a, b) => b.datePaid.getTime() - a.datePaid.getTime());
+  // Optional filters, the same as on the page: ?paidBy=Cash,Eitan&category=Petrol,Other
+  const url = new URL(req.url);
+  const list = (k: string) => (url.searchParams.get(k) ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const paidBy = list("paidBy");
+  const category = list("category");
+  const expenses = [...manual, ...endOfDay, ...salaries]
+    .filter((e) => (!paidBy.length || paidBy.includes(e.paidBy)) && (!category.length || category.includes(e.category)))
+    .sort((a, b) => b.datePaid.getTime() - a.datePaid.getTime());
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Expenses", { views: [{ state: "frozen", ySplit: 1 }] });
@@ -54,7 +61,15 @@ export async function GET() {
   return new Response(buf, {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="expenses-${format(new Date(), "yyyy-MM-dd")}.xlsx"`,
+      "Content-Disposition": `attachment; filename="${[
+        "expenses",
+        paidBy.length && `paid-by-${paidBy.join("-")}`,
+        category.join("-"),
+        format(new Date(), "yyyy-MM-dd"),
+      ]
+        .filter(Boolean)
+        .join("-")
+        .replace(/[^\w.-]+/g, "-")}.xlsx"`,
     },
   });
 }

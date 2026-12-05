@@ -1,8 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { PageHeader, PageBody } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import Link from "next/link";
 import { money, fmtDate } from "@/lib/format";
 import { format } from "date-fns";
 import { Download } from "lucide-react";
@@ -12,6 +12,8 @@ import { DeleteExpenseButton } from "./delete-expense-button";
 import { EXPENSE_CATEGORIES, EXPENSE_PAID_BY } from "./categories";
 import { RankedBarChart } from "@/components/ranked-bar-chart";
 import { Tip } from "@/components/tip";
+import { PagedTable } from "./show-more-rows";
+import { ExpenseFilters } from "./expense-filters";
 import { endOfDayExpenseLines } from "./end-of-day";
 import { salaryExpenseLines } from "./salaries";
 
@@ -39,12 +41,27 @@ type ExpenseRow = {
   autoTip?: string;
 };
 
-function ExpenseTable({ rows, showCategory }: { rows: ExpenseRow[]; showCategory: boolean }) {
+function ExpenseTable({
+  rows,
+  showCategory,
+  toolbar,
+  resetKey,
+}: {
+  rows: ExpenseRow[];
+  showCategory: boolean;
+  toolbar?: React.ReactNode;
+  // Changes when the filter changes: the list goes back to its first 20 rows (the toolbar keeps its state)
+  resetKey?: string;
+}) {
   const cols = showCategory ? 7 : 6;
+  // Long lists show 20 rows at a time (newest first), with "Show more" for the next 20
   return (
     <Card>
+      {toolbar && <div className="border-b border-zinc-200 px-4 py-3">{toolbar}</div>}
       <CardContent className="p-0">
-        <Table>
+        <PagedTable
+          key={resetKey}
+          head={
           <TableHeader>
             <TableRow>
               <TableHead>Date paid</TableHead>
@@ -56,15 +73,15 @@ function ExpenseTable({ rows, showCategory }: { rows: ExpenseRow[]; showCategory
               <TableHead className="w-20" />
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {rows.length === 0 && (
+          }
+          empty={
               <TableRow>
                 <TableCell colSpan={cols} className="text-center text-zinc-500 py-12">
                   No expenses yet.
                 </TableCell>
               </TableRow>
-            )}
-            {rows.map((e) => (
+          }
+          rows={rows.map((e) => (
               <TableRow key={e.id}>
                 <TableCell className="text-zinc-600 whitespace-nowrap">{fmtDate(e.datePaid)}</TableCell>
                 <TableCell className="font-medium">{e.title}</TableCell>
@@ -95,15 +112,19 @@ function ExpenseTable({ rows, showCategory }: { rows: ExpenseRow[]; showCategory
                   )}
                 </TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+          ))}
+        />
       </CardContent>
     </Card>
   );
 }
 
-export default async function ExpensesPage() {
+export default async function ExpensesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
+  const params = await searchParams;
   const [manualExpenses, salesAgg, endOfDay, salaries] = await Promise.all([
     prisma.expense.findMany({
       orderBy: [{ datePaid: "desc" }, { createdAt: "desc" }],
@@ -141,6 +162,31 @@ export default async function ExpensesPage() {
       (x) => !(EXPENSE_PAID_BY as readonly string[]).includes(x)
     ),
   ];
+  // Filters from the address (?paidBy=Cash&category=Petrol): one choice each, unknown values are ignored
+  const pick = (v: string | string[] | undefined, allowed: readonly string[]) => {
+    const wanted = new Set((Array.isArray(v) ? v : [v ?? ""]).flatMap((x) => x.split(",")).map((x) => x.trim()));
+    return allowed.filter((a) => wanted.has(a)).slice(0, 1);
+  };
+  const paidByFilter = pick(params.paidBy, payers);
+  const categoryFilter = pick(params.category, categories);
+  const filtered = paidByFilter.length > 0 || categoryFilter.length > 0;
+  const shown = expenses.filter(
+    (e) =>
+      (!paidByFilter.length || paidByFilter.includes(e.paidBy)) &&
+      (!categoryFilter.length || categoryFilter.includes(e.category))
+  );
+  const hrefWith = (paidBy: string[], category: string[], base = "/expenses") => {
+    const q = new URLSearchParams();
+    if (paidBy.length) q.set("paidBy", paidBy.join(","));
+    if (category.length) q.set("category", category.join(","));
+    const qs = q.toString();
+    return qs ? `${base}?${qs}` : base;
+  };
+  const exportHref = hrefWith(paidByFilter, categoryFilter, "/expenses/export");
+  // Who paid cards add or remove that payer from the filter
+  // A payer card filters to that payer; clicking it again clears the filter
+  const togglePayer = (p: string) => (paidByFilter.includes(p) ? [] : [p]);
+
   const byPayer = payers
     .map((payer) => {
       const rows = expenses.filter((e) => e.paidBy === payer);
@@ -162,8 +208,8 @@ export default async function ExpensesPage() {
         action={
           <div className="flex gap-2">
             <Button variant="outline" asChild>
-              <a href="/expenses/export" download>
-                <Download className="h-4 w-4" /> Export to Excel
+              <a href={exportHref} download>
+                <Download className="h-4 w-4" /> {filtered ? "Export filtered to Excel" : "Export to Excel"}
               </a>
             </Button>
             <ExpenseFormDialog />
@@ -179,6 +225,7 @@ export default async function ExpensesPage() {
             </CardHeader>
             <CardContent className="mt-auto">
               <RankedBarChart
+                vertical
                 kind="money"
                 color="blue"
                 label="All time"
@@ -197,6 +244,7 @@ export default async function ExpensesPage() {
             <CardContent className="mt-auto">
               {grossIncome > 0 ? (
                 <RankedBarChart
+                  vertical
                   kind="percent"
                   color="orange"
                   label="Of gross income"
@@ -218,7 +266,15 @@ export default async function ExpensesPage() {
               {[...byPayer]
                 .sort((a, b) => (b.allTime ?? 0) - (a.allTime ?? 0))
                 .map((r) => (
-                  <div key={r.id} className="min-w-0">
+                  <Link
+                    key={r.id}
+                    href={hrefWith(togglePayer(r.id), categoryFilter)}
+                    scroll={false}
+                    title={paidByFilter.includes(r.id) ? `Remove ${r.id} from the filter` : `Add ${r.id} to the filter`}
+                    className={`-m-2 block min-w-0 rounded-lg p-2 transition-colors hover:bg-zinc-50 ${
+                      paidByFilter.includes(r.id) ? "bg-zinc-100 ring-1 ring-zinc-300" : ""
+                    }`}
+                  >
                     <div className="flex items-center gap-1.5 text-xs text-zinc-500">
                       <span className={`h-2 w-2 shrink-0 rounded-full ${PAYER_DOT[r.id] ?? "bg-zinc-400"}`} />
                       <span className="truncate">{r.payer}</span>
@@ -229,30 +285,53 @@ export default async function ExpensesPage() {
                     <div className="text-xs tabular-nums text-zinc-500">
                       {r.share !== null ? `${(r.share * 100).toFixed(1)}%` : "—"}
                     </div>
-                  </div>
+                  </Link>
                 ))}
             </div>
           </CardContent>
         </Card>
 
-        <Tabs defaultValue="all">
-          <TabsList className="flex-wrap h-auto">
-            <TabsTrigger value="all">All</TabsTrigger>
-            {categories.map((c) => (
-              <TabsTrigger key={c} value={c}>
-                {c}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <TabsContent value="all">
-            <ExpenseTable rows={expenses} showCategory />
-          </TabsContent>
-          {categories.map((c) => (
-            <TabsContent key={c} value={c}>
-              <ExpenseTable rows={expenses.filter((e) => e.category === c)} showCategory={false} />
-            </TabsContent>
-          ))}
-        </Tabs>
+        <ExpenseTable
+          resetKey={`${paidByFilter.join(",")}|${categoryFilter.join(",")}`}
+          rows={shown}
+          showCategory={categoryFilter.length !== 1}
+          toolbar={
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <ExpenseFilters
+                payers={payers}
+                categories={categories}
+                paidBy={paidByFilter}
+                category={categoryFilter}
+                payerDot={PAYER_DOT}
+              />
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <p className="text-sm text-zinc-600">
+                  <span className="font-semibold text-zinc-900">{shown.length}</span> expense
+                  {shown.length === 1 ? "" : "s"} ·{" "}
+                  <span className="font-semibold text-zinc-900">{money(shown.reduce((t, e) => t + e.amount, 0))}</span>
+                  {filtered && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <Link
+                        href="/expenses"
+                        scroll={false}
+                        className="text-zinc-500 underline underline-offset-2 hover:text-zinc-800"
+                      >
+                        Clear
+                      </Link>
+                    </>
+                  )}
+                </p>
+                <Button variant="outline" size="sm" asChild>
+                  <a href={exportHref} download>
+                    <Download className="h-4 w-4" /> {filtered ? "Export these" : "Export"}
+                  </a>
+                </Button>
+              </div>
+            </div>
+          }
+        />
       </PageBody>
     </>
   );

@@ -1,44 +1,42 @@
 import { prisma } from "@/lib/prisma";
 import { PageHeader, PageBody } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { money, fmtDate, businessTodayUTC } from "@/lib/format";
+import { money, businessTodayUTC } from "@/lib/format";
 import { seasonStart, seasonEnd, addDaysUTC, dayLabel } from "@/lib/season";
 import { centerMetrics } from "@/lib/metrics";
 import { Kpi } from "@/components/kpi";
+import { SortableTable, type SortColumn, type SortRow } from "@/components/sortable-table";
+import { EntryDetails } from "@/components/entry-details";
 import { DollarSign, CalendarDays, Store, CreditCard } from "lucide-react";
-import { subDays, startOfDay, format } from "date-fns";
 import { SaleFormDialog } from "./sale-form-dialog";
-import { DailyTab } from "./daily-tab";
-import { SalesGrid } from "./sales-grid";
+import { RankedBarChart } from "@/components/ranked-bar-chart";
+import { CentreDays } from "./centre-days";
 
 export const dynamic = "force-dynamic";
 
-const DAYS_BACK = 30;
 // Fewer trading days than this and one big day would top the average.
 const MIN_DAYS_FOR_AVG = 3;
 
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const netOf = (r: { cashAmount: number; cardAmount: number; refundAmount: number }) =>
+  r.cashAmount + r.cardAmount - r.refundAmount;
+
 export default async function SalesPage() {
-  const now = new Date();
-  // Sale dates are stored at UTC midnight, so weeks are built on UTC calendar days.
-  const weeks: { start: Date; end: Date; key: string; label: string }[] = [];
-  const lastEnd = seasonEnd();
-  for (let start = seasonStart(); start <= lastEnd; start = addDaysUTC(start, 7)) {
-    const end = addDaysUTC(start, 6);
-    weeks.push({ start, end, key: start.toISOString().slice(0, 10), label: `${dayLabel(start)} – ${dayLabel(end)}` });
-  }
+  const today = businessTodayUTC();
+  // The centre table covers the season so far
+  const from = seasonStart();
+  const to = today;
 
-  const oldestWeekStart = weeks[0].start;
-  const oldestDay = startOfDay(subDays(now, DAYS_BACK - 1));
-  const oldestStart = oldestDay < oldestWeekStart ? oldestDay : oldestWeekStart;
+  const prevDay = addDaysUTC(to, -1);
+  const weekStart = addDaysUTC(to, -((to.getUTCDay() + 6) % 7));
+  const last7From = addDaysUTC(to, -6);
+  const prev7From = addDaysUTC(to, -13);
+  // The page also needs the season (summary cards) and last week (vs same days)
+  const thisMon = addDaysUTC(today, -((today.getUTCDay() + 6) % 7));
+  const lastMon = addDaysUTC(thisMon, -7);
+  const earliest = [from, prev7From, seasonStart(), lastMon].reduce((a, b) => (a < b ? a : b));
 
-  const gridFrom = new Date(Date.UTC(businessTodayUTC().getUTCFullYear(), 0, 1));
-  const [recent, employees, centers, weeklySales, gridSales] = await Promise.all([
-    prisma.dailySale.findMany({
-      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-      include: { center: true, employeeSales: { include: { employee: true } }, saleExpenses: true },
-      take: 50,
-    }),
+  const [employees, centers, sales] = await Promise.all([
     prisma.employee.findMany({
       where: { status: "active" },
       orderBy: { fullName: "asc" },
@@ -48,19 +46,7 @@ export default async function SalesPage() {
       orderBy: { name: "asc" },
     }),
     prisma.dailySale.findMany({
-      where: { date: { gte: oldestStart } },
-      select: {
-        date: true,
-        centerId: true,
-        cashAmount: true,
-        cardAmount: true,
-        refundAmount: true,
-        saleExpenses: { select: { amount: true } },
-      },
-    }),
-    // Year to date with full details, for the "Sales by day" grid and its hover details
-    prisma.dailySale.findMany({
-      where: { date: { gte: gridFrom, lte: businessTodayUTC() } },
+      where: { date: { gte: earliest, lte: today } },
       select: {
         date: true,
         centerId: true,
@@ -74,22 +60,19 @@ export default async function SalesPage() {
       },
     }),
   ]);
+  const withExpenses = sales.map((s) => ({ ...s, expenseTotal: s.saleExpenses.reduce((t, x) => t + x.amount, 0) }));
 
+  // ---- Summary cards (season, booked centres)
   const performance = centerMetrics(
     centers.map((c) => ({ id: c.id, name: c.name })),
-    weeklySales.map((s) => ({ ...s, expenseTotal: s.saleExpenses.reduce((t, x) => t + x.amount, 0) })),
+    withExpenses,
     seasonStart(),
     seasonEnd(),
-    businessTodayUTC()
+    today
   );
-
-  // Summary cards
-  const today = businessTodayUTC();
-  const netOf = (r: { cashAmount: number; cardAmount: number; refundAmount: number }) =>
-    r.cashAmount + r.cardAmount - r.refundAmount;
   const seasonTotal = performance.reduce((t, c) => t + c.total, 0);
   // Cash vs credit this season (before refunds), same range as "Season to date"
-  const seasonRows = weeklySales.filter((s) => s.date >= seasonStart() && s.date <= seasonEnd() && s.date <= today);
+  const seasonRows = sales.filter((s) => s.date >= seasonStart() && s.date <= seasonEnd() && s.date <= today);
   const seasonCash = seasonRows.reduce((t, s) => t + s.cashAmount, 0);
   const seasonCard = seasonRows.reduce((t, s) => t + s.cardAmount, 0);
   const paidTotal = seasonCash + seasonCard;
@@ -97,109 +80,126 @@ export default async function SalesPage() {
   const seasonEntries = performance.reduce((t, c) => t + c.days, 0);
   const tradingCenters = performance.filter((c) => c.days > 0).length;
   // This week (Monday → today) vs the same weekdays last week
-  const thisMon = addDaysUTC(today, -((today.getUTCDay() + 6) % 7));
-  const lastMon = addDaysUTC(thisMon, -7);
   const lastSameDay = addDaysUTC(today, -7);
-  const weekSoFar = weeklySales.filter((s) => s.date >= thisMon && s.date <= today).reduce((t, s) => t + netOf(s), 0);
-  const lastWeekSoFar = weeklySales
-    .filter((s) => s.date >= lastMon && s.date <= lastSameDay)
-    .reduce((t, s) => t + netOf(s), 0);
+  const weekSoFar = sales.filter((s) => s.date >= thisMon && s.date <= today).reduce((t, s) => t + netOf(s), 0);
+  const lastWeekSoFar = sales.filter((s) => s.date >= lastMon && s.date <= lastSameDay).reduce((t, s) => t + netOf(s), 0);
   const weekChange = lastWeekSoFar ? (weekSoFar - lastWeekSoFar) / lastWeekSoFar : null;
   const bestAvgCenter = performance
     .filter((c) => c.days >= MIN_DAYS_FOR_AVG && c.avgPerDay !== null)
     .sort((a, b) => (b.avgPerDay ?? 0) - (a.avgPerDay ?? 0))[0];
 
-  type Cell = { cash: number; card: number; refund: number; net: number };
-  const blankRow = () => Object.fromEntries(weeks.map((w) => [w.key, { cash: 0, card: 0, refund: 0, net: 0 }])) as Record<string, Cell>;
+  // ---- Range: every centre with a report in the range, booked now or not
+  const inRange = withExpenses.filter((s) => s.date >= from && s.date <= to);
+  const rangeCentres = [...new Map(inRange.map((s) => [s.centerId, s.center.name])).entries()].map(([id, name]) => ({ id, name }));
+  const rangeStats = centerMetrics(rangeCentres, withExpenses, from, to, to);
+  const sumNet = (rows: typeof sales) => rows.reduce((t, s) => t + netOf(s), 0);
 
-  const byCenter: Record<string, Record<string, Cell>> = {};
-  for (const c of centers) byCenter[c.id] = blankRow();
-
-  for (const s of weeklySales) {
-    const w = weeks.find((w) => s.date >= w.start && s.date <= w.end);
-    if (!w) continue;
-    const c = byCenter[s.centerId]?.[w.key];
-    if (c) {
-      c.cash += s.cashAmount;
-      c.card += s.cardAmount;
-      c.refund += s.refundAmount;
-      c.net = c.cash + c.card - c.refund;
+  const dayKey = (d: Date) => d.getTime();
+  const tips: Record<string, Record<string, React.ReactNode>> = {};
+  const rows: SortRow[] = rangeStats.map((m) => {
+    const own = sales.filter((s) => s.centerId === m.id);
+    const onDay = (d: Date) => own.filter((s) => dayKey(s.date) === dayKey(d));
+    const last7 = sumNet(own.filter((s) => s.date >= last7From && s.date <= to));
+    const prev7 = sumNet(own.filter((s) => s.date >= prev7From && s.date < last7From));
+    // Hover a day's amount for that report's details
+    for (const [col, d] of [["today", to], ["yesterday", prevDay]] as const) {
+      const r = onDay(d)[0];
+      if (!r) continue;
+      tips[m.id] = {
+        ...tips[m.id],
+        [col]: (
+          <EntryDetails
+            centre={m.name}
+            date={iso(d)}
+            e={{
+              date: iso(d),
+              centerId: m.id,
+              cash: r.cashAmount,
+              card: r.cardAmount,
+              refund: r.refundAmount,
+              notes: r.notes,
+              sellers: r.employeeSales
+                .map((es) => ({ name: es.employee.fullName, amount: es.amount }))
+                .sort((a, b) => b.amount - a.amount),
+              expenses: r.saleExpenses.map((x) => ({ title: x.title, amount: x.amount })),
+            }}
+          />
+        ),
+      };
     }
-  }
-
-  // Column totals across all centers
-  const weekTotals = blankRow();
-  for (const row of Object.values(byCenter)) {
-    for (const w of weeks) {
-      const t = weekTotals[w.key];
-      t.cash += row[w.key].cash;
-      t.card += row[w.key].card;
-      t.refund += row[w.key].refund;
-      t.net = t.cash + t.card - t.refund;
-    }
-  }
-  const grandTotal = Object.values(weekTotals).reduce((s, x) => s + x.net, 0);
-
-  // Change vs the week before, per centre (or all centres when centerId is null). The week in
-  // progress is compared with the same days of the previous week, so it isn't cut short.
-  const todayBiz = businessTodayUTC();
-  const netBetween = (from: Date, to: Date, centerId: string | null) =>
-    weeklySales
-      .filter((s) => s.date >= from && s.date <= to && (centerId === null || s.centerId === centerId))
-      .reduce((t, s) => t + s.cashAmount + s.cardAmount - s.refundAmount, 0);
-  const changeVsPrevWeek = (i: number, centerId: string | null) => {
-    const w = weeks[i];
-    if (i === 0 || w.start > todayBiz) return null;
-    const curEnd = w.end < todayBiz ? w.end : todayBiz;
-    const span = Math.round((curEnd.getTime() - w.start.getTime()) / (24 * 60 * 60 * 1000));
-    const prevStart = weeks[i - 1].start;
-    const cur = netBetween(w.start, curEnd, centerId);
-    const prev = netBetween(prevStart, addDaysUTC(prevStart, span), centerId);
-    if (cur === 0 && prev === 0) return null;
-    return { diff: cur - prev, pct: prev ? (cur - prev) / prev : null, partial: curEnd < w.end, prevLabel: weeks[i - 1].label };
+    // "—" means no report; a report with no sales shows $0
+    return {
+      id: m.id,
+      name: m.name,
+      today: onDay(to).length ? sumNet(onDay(to)) : null,
+      yesterday: onDay(prevDay).length ? sumNet(onDay(prevDay)) : null,
+      week: sumNet(own.filter((s) => s.date >= weekStart && s.date <= to)),
+      last7,
+      prev7,
+      trend7: prev7 ? (last7 - prev7) / prev7 : null,
+      trendTitle: prev7 ? `Last 7 days ${money(last7)} vs previous 7 days ${money(prev7)}` : null,
+      days: m.days,
+      avgPerDay: m.avgPerDay,
+      total: m.total,
+    };
+  });
+  const sumCol = (k: string) => rows.reduce((t, r) => t + ((r[k] as number | null) ?? 0), 0);
+  const allLast7 = sumCol("last7");
+  const allPrev7 = sumCol("prev7");
+  const allDays = sumCol("days");
+  const footer: SortRow = {
+    id: "total",
+    name: "Total",
+    today: rows.some((r) => r.today !== null) ? sumCol("today") : null,
+    yesterday: rows.some((r) => r.yesterday !== null) ? sumCol("yesterday") : null,
+    week: sumCol("week"),
+    last7: allLast7,
+    trend7: allPrev7 ? (allLast7 - allPrev7) / allPrev7 : null,
+    trendTitle: allPrev7 ? `Last 7 days ${money(allLast7)} vs previous 7 days ${money(allPrev7)}` : null,
+    avgPerDay: allDays ? sumCol("total") / allDays : null,
+    total: sumCol("total"),
   };
-  const changeLine = (c: ReturnType<typeof changeVsPrevWeek>) =>
-    c && (
-      <div
-        className={"text-xs font-medium " + (c.diff >= 0 ? "text-green-700" : "text-red-600")}
-        title={c.partial ? "vs the same days of the week before" : `vs ${c.prevLabel}`}
-      >
-        {c.diff >= 0 ? "+" : "−"}
-        {money(Math.abs(c.diff))}
-        {c.pct !== null ? ` (${c.diff >= 0 ? "+" : "−"}${Math.abs(c.pct * 100).toFixed(0)}%)` : " (new)"}
-      </div>
-    );
+  const columns: SortColumn[] = [
+    { key: "name", label: "Centre", kind: "text" },
+    { key: "today", label: "Today", kind: "money" },
+    { key: "yesterday", label: "Yesterday", kind: "money" },
+    { key: "week", label: "This week", kind: "money" },
+    { key: "last7", label: "Last 7 days", kind: "money", strong: true },
+    {
+      key: "trend7",
+      label: "Trend",
+      kind: "trend",
+      tooltip: "Last 7 days compared with the 7 days before. Hover a value for the amounts.",
+      cellTitle: "trendTitle",
+    },
+    { key: "avgPerDay", label: "Avg / day", kind: "money", tooltip: "Season total ÷ days with a report" },
+    { key: "total", label: "Total", kind: "money", strong: true },
+  ];
+  const rangeLabel = `${dayLabel(from)} – ${dayLabel(to)}`;
 
-  // Daily aggregation, keyed by date with per-center breakdown
-  type CenterCell = { cash: number; card: number; refund: number; net: number };
-  type DailyCell = { date: string; label: string; perCenter: Record<string, CenterCell> };
-  const dailyMap = new Map<string, DailyCell>();
-  for (let i = DAYS_BACK - 1; i >= 0; i--) {
-    const d = startOfDay(subDays(now, i));
-    const key = format(d, "yyyy-MM-dd");
-    const perCenter: Record<string, CenterCell> = {};
-    for (const c of centers) perCenter[c.id] = { cash: 0, card: 0, refund: 0, net: 0 };
-    dailyMap.set(key, { date: key, label: format(d, "EEE, d MMM"), perCenter });
-  }
-  for (const s of weeklySales) {
-    if (s.date < oldestDay) continue;
-    const key = s.date.toISOString().slice(0, 10);
-    const cell = dailyMap.get(key);
-    if (!cell) continue;
-    const cc = cell.perCenter[s.centerId];
-    if (!cc) continue;
-    cc.cash += s.cashAmount;
-    cc.card += s.cardAmount;
-    cc.refund += s.refundAmount;
-    cc.net = cc.cash + cc.card - cc.refund;
-  }
-  const dailyRows = Array.from(dailyMap.values()).reverse();
+  // Day by day: every report this season, for any centre that reported (booked now or not)
+  const seasonReports = sales.filter((s) => s.date >= seasonStart() && s.date <= seasonEnd());
+  const dayCentres = [...new Map(seasonReports.map((s) => [s.centerId, s.center.name])).entries()]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const dayEntries = seasonReports.map((s) => ({
+    date: iso(s.date),
+    centerId: s.centerId,
+    cash: s.cashAmount,
+    card: s.cardAmount,
+    refund: s.refundAmount,
+    notes: s.notes,
+    sellers: s.employeeSales
+      .map((es) => ({ name: es.employee.fullName, amount: es.amount }))
+      .sort((a, b) => b.amount - a.amount),
+    expenses: s.saleExpenses.map((x) => ({ title: x.title, amount: x.amount })),
+  }));
 
   return (
     <>
       <PageHeader
         title="Sales"
-        description="Weekly by center and daily breakdown"
+        description="By centre, for any date range"
         action={
           <SaleFormDialog
             centers={centers.map((c) => ({ id: c.id, name: c.name }))}
@@ -249,188 +249,60 @@ export default async function SalesPage() {
           />
         </div>
 
-        <div className="mb-6">
-          <DailyTab
-            rows={dailyRows}
-            centers={centers.map((c) => ({ id: c.id, name: c.name }))}
-            days={DAYS_BACK}
-            middle={
-              <div key="sales-by-day" className="mb-4">
-                <SalesGrid
-                  // Columns come from the sales themselves, so centres no longer booked keep their history
-                  centres={[...new Map(gridSales.map((s) => [s.centerId, s.center.name])).entries()]
-                    .map(([id, name]) => ({ id, name }))
-                    .sort((a, b) => a.name.localeCompare(b.name))}
-                  entries={gridSales.map((s) => ({
-                    date: s.date.toISOString().slice(0, 10),
-                    centerId: s.centerId,
-                    cash: s.cashAmount,
-                    card: s.cardAmount,
-                    refund: s.refundAmount,
-                    notes: s.notes,
-                    sellers: s.employeeSales
-                      .map((es) => ({ name: es.employee.fullName, amount: es.amount }))
-                      .sort((a, b) => b.amount - a.amount),
-                    expenses: s.saleExpenses.map((x) => ({ title: x.title, amount: x.amount })),
-                  }))}
-                  today={today.toISOString().slice(0, 10)}
-                  weekStart={addDaysUTC(today, -((today.getUTCDay() + 6) % 7)).toISOString().slice(0, 10)}
-                  seasonStart={seasonStart().toISOString().slice(0, 10)}
-                />
-              </div>
-            }
-          />
-        </div>
-
-        <div className="mb-6">
-          <Card>
+        <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card className="min-w-0 flex flex-col">
             <CardHeader>
-              <CardTitle>
-                Sales by center, by week ({dayLabel(weeks[0].start)} – {dayLabel(weeks[weeks.length - 1].end)})
-              </CardTitle>
+              <CardTitle>Sales by centre (season)</CardTitle>
+              <p className="text-xs text-zinc-500">Net sales (cash + card − refunds) since {dayLabel(seasonStart())}.</p>
             </CardHeader>
-            <CardContent className="p-0 overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="sticky left-0 bg-white">Center</TableHead>
-                    {weeks.map((w) => (
-                      <TableHead key={w.key} className="text-right whitespace-nowrap">{w.label}</TableHead>
-                    ))}
-                    <TableHead className="text-right whitespace-nowrap">Total</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {centers.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={weeks.length + 2} className="text-center text-zinc-500 py-12">
-                        No booked centers yet.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                  {centers.map((c) => {
-                    const row = byCenter[c.id];
-                    const rowTotal = Object.values(row).reduce((s, x) => s + x.net, 0);
-                    return (
-                      <TableRow key={c.id}>
-                        <TableCell className="sticky left-0 bg-white font-medium whitespace-nowrap">{c.name}</TableCell>
-                        {weeks.map((w, i) => {
-                          const cell = row[w.key];
-                          const change = changeVsPrevWeek(i, c.id);
-                          return (
-                            <TableCell key={w.key} className="text-right whitespace-nowrap">
-                              {cell.net === 0 ? (
-                                <>
-                                  <span className="text-zinc-300">—</span>
-                                  {changeLine(change)}
-                                </>
-                              ) : (
-                                <div>
-                                  <div className={"font-medium " + (cell.net < 0 ? "text-red-600" : "")}>{money(cell.net)}</div>
-                                  <div className="text-xs text-zinc-400">
-                                    C {money(cell.cash)} · Cr {money(cell.card)}
-                                    {cell.refund > 0 && <> · −{money(cell.refund)}</>}
-                                  </div>
-                                  {changeLine(change)}
-                                </div>
-                              )}
-                            </TableCell>
-                          );
-                        })}
-                        <TableCell className={"text-right font-semibold whitespace-nowrap " + (rowTotal < 0 ? "text-red-600" : "")}>
-                          {money(rowTotal)}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                  {centers.length > 0 && (
-                    <TableRow className="border-t-2 border-zinc-300 bg-zinc-50">
-                      <TableCell className="sticky left-0 bg-zinc-50 font-semibold">Total</TableCell>
-                      {weeks.map((w, i) => {
-                        const cell = weekTotals[w.key];
-                        return (
-                          <TableCell key={w.key} className="text-right whitespace-nowrap">
-                            {cell.net === 0 && cell.cash === 0 && cell.card === 0 ? (
-                              <span className="text-zinc-300">—</span>
-                            ) : (
-                              <div>
-                                <div className={"font-semibold " + (cell.net < 0 ? "text-red-600" : "")}>{money(cell.net)}</div>
-                                <div className="text-xs text-zinc-400">
-                                  C {money(cell.cash)} · Cr {money(cell.card)}
-                                  {cell.refund > 0 && <> · −{money(cell.refund)}</>}
-                                </div>
-                                {changeLine(changeVsPrevWeek(i, null))}
-                              </div>
-                            )}
-                          </TableCell>
-                        );
-                      })}
-                      <TableCell className={"text-right font-bold whitespace-nowrap " + (grandTotal < 0 ? "text-red-600" : "")}>
-                        {money(grandTotal)}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+            <CardContent className="mt-auto">
+              <RankedBarChart
+                kind="money"
+                vertical
+                color="blue"
+                label="Season to date"
+                data={performance.map((c) => ({ name: c.name, value: c.total }))}
+              />
+            </CardContent>
+          </Card>
+          <Card className="min-w-0 flex flex-col">
+            <CardHeader>
+              <CardTitle>Average sales per day by centre (season)</CardTitle>
+              <p className="text-xs text-zinc-500">Net sales ÷ days with a report, so centres that opened later compare fairly.</p>
+            </CardHeader>
+            <CardContent className="mt-auto">
+              <RankedBarChart
+                kind="money"
+                vertical
+                color="orange"
+                label="Average per day"
+                data={performance.map((c) => ({ name: c.name, value: c.avgPerDay ?? 0 }))}
+              />
             </CardContent>
           </Card>
         </div>
 
-        <Card>
+        <Card className="mb-6">
           <CardHeader>
-            <CardTitle>Recent entries</CardTitle>
+            <CardTitle>
+              Sales by centre <span className="font-normal text-zinc-500">· season, {rangeLabel}</span>
+            </CardTitle>
+            <p className="text-xs text-zinc-500">
+              Avg / day and Total cover the season so far. Hover a day&apos;s amount for its report. Click a column header to sort.
+            </p>
           </CardHeader>
           <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Center</TableHead>
-                  <TableHead className="text-right">Cash</TableHead>
-                  <TableHead className="text-right">Card</TableHead>
-                  <TableHead className="text-right">Refund</TableHead>
-                  <TableHead className="text-right">Net</TableHead>
-                  <TableHead>Salespeople</TableHead>
-                  <TableHead>Expenses</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {recent.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={8} className="text-center text-zinc-500 py-12">
-                      No entries yet.
-                    </TableCell>
-                  </TableRow>
-                )}
-                {recent.map((s) => {
-                  const net = s.cashAmount + s.cardAmount - s.refundAmount;
-                  return (
-                    <TableRow key={s.id}>
-                      <TableCell className="text-zinc-600 whitespace-nowrap">{fmtDate(s.date, "d MMM")}</TableCell>
-                      <TableCell className="font-medium whitespace-nowrap">{s.center.name}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap">{money(s.cashAmount)}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap">{money(s.cardAmount)}</TableCell>
-                      <TableCell className="text-right text-red-600">{s.refundAmount > 0 ? `−${money(s.refundAmount)}` : <span className="text-zinc-300">—</span>}</TableCell>
-                      <TableCell className={"text-right font-semibold whitespace-nowrap " + (net < 0 ? "text-red-600" : "")}>{money(net)}</TableCell>
-                      <TableCell className="text-zinc-500 text-sm">
-                        {s.employeeSales.length === 0
-                          ? "—"
-                          : s.employeeSales
-                              .map((es) => `${es.employee.fullName} (${money(es.amount)})`)
-                              .join(", ")}
-                      </TableCell>
-                      <TableCell className="text-zinc-500 text-sm">
-                        {s.saleExpenses.length === 0
-                          ? "—"
-                          : s.saleExpenses.map((ex) => `${ex.title} (${money(ex.amount)})`).join(", ")}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+            <SortableTable
+              columns={columns}
+              rows={rows}
+              footer={footer}
+              cellTips={tips}
+              defaultSort={{ key: "total", dir: "desc" }}
+              empty="No sales in this date range."
+            />
           </CardContent>
         </Card>
+        <CentreDays centres={dayCentres} entries={dayEntries} />
       </PageBody>
     </>
   );

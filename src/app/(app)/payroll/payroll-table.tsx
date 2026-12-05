@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Check, Circle, CircleAlert, CircleCheck, Download, House, Pencil, Plus, X } from "lucide-react";
+import { Banknote, Check, Circle, CircleAlert, CircleCheck, Download, House, Landmark, Pencil, Plus, X } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/tip";
 import { money, moneyCents } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -14,7 +16,7 @@ import {
   weeklyPayParts,
   type WeekWork,
 } from "@/lib/metrics";
-import { setPaid, updateRates } from "./actions";
+import { setPaid, updateRates, type PayMethod } from "./actions";
 import { ExtrasDialog, type PayrollExtra } from "./extras-dialog";
 import { ExportDialog } from "./export-dialog";
 
@@ -26,7 +28,7 @@ export type PayrollPerson = {
   commissionPct: number | null;
   accommodation: number | null;
   work: Record<string, WeekWork>;
-  paid: Record<string, { amount: number; paidAt: string }>;
+  paid: Record<string, { amount: number; paidAt: string; method: PayMethod }>;
   extras: Record<string, PayrollExtra[]>;
 };
 
@@ -54,27 +56,43 @@ const accomOk = (v: number | null) =>
 
 function PaidButton({
   personId,
+  name,
   week,
+  weekLabel,
   pay,
   paid,
 }: {
   personId: string;
+  name: string;
   week: string;
+  weekLabel: string;
   pay: number | null;
-  paid?: { amount: number; paidAt: string };
+  paid?: { amount: number; paidAt: string; method: PayMethod };
 }) {
   const [pending, start] = useTransition();
+  const [asking, setAsking] = useState(false);
   if (!paid && (pay === null || pay <= 0)) return <span className="inline-block w-4" />;
   const changed = paid && pay !== null && Math.abs(paid.amount - pay) > 0.005;
-  const toggle = () =>
+  const save = (next: boolean, method?: PayMethod) =>
     start(async () => {
-      const res = await setPaid(personId, week, !paid);
+      const res = await setPaid(personId, week, next, method);
       if (!res.ok) toast.error(res.error);
-      else toast.success(paid ? "Marked as not paid · removed from Expenses" : "Marked as paid · added to Expenses (Salaries)");
+      else {
+        setAsking(false);
+        toast.success(
+          next
+            ? `Marked as paid (${method === "cash" ? "cash" : "account"}) · added to Expenses (Salaries)`
+            : "Marked as not paid · removed from Expenses"
+        );
+      }
     });
+  // Unmarking is one click; marking asks how it was paid
+  const onClick = () => (paid ? save(false) : setAsking(true));
   const icon = paid ? (
     changed ? (
       <CircleAlert className="h-4 w-4 text-amber-600" />
+    ) : paid.method === "cash" ? (
+      <Banknote className="h-4 w-4 text-emerald-600" />
     ) : (
       <CircleCheck className="h-4 w-4 text-emerald-600" />
     )
@@ -84,7 +102,7 @@ function PaidButton({
   const button = (
     <button
       type="button"
-      onClick={toggle}
+      onClick={onClick}
       disabled={pending}
       aria-label={paid ? "Paid: click to mark as not paid" : "Mark as paid"}
       className={cn("inline-flex align-middle", pending && "opacity-40")}
@@ -92,13 +110,40 @@ function PaidButton({
       {icon}
     </button>
   );
-  if (!paid) return button;
+  if (!paid)
+    return (
+      <>
+        {button}
+        <Dialog open={asking} onOpenChange={(open) => !open && !pending && setAsking(false)}>
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>Mark as paid</DialogTitle>
+              <DialogDescription>
+                {name} · {weekLabel} · {money(pay ?? 0)}
+              </DialogDescription>
+            </DialogHeader>
+            <p className="text-sm text-zinc-600">How was it paid?</p>
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outline" className="h-16 flex-col gap-1" disabled={pending} onClick={() => save(true, "account")}>
+                <Landmark className="h-5 w-5" />
+                Account
+              </Button>
+              <Button variant="outline" className="h-16 flex-col gap-1" disabled={pending} onClick={() => save(true, "cash")}>
+                <Banknote className="h-5 w-5" />
+                Cash
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  const how = paid.method === "cash" ? "in cash" : "from the account";
   return (
     <Tip
       content={
         changed
-          ? `Paid ${moneyCents(paid.amount)} on ${fmtDay(paid.paidAt)}, but the pay is now ${moneyCents(pay ?? 0)}. Click to unmark, then mark again to save the new amount.`
-          : `Paid ${money(paid.amount)} on ${fmtDay(paid.paidAt)}. Click to mark as not paid.`
+          ? `Paid ${moneyCents(paid.amount)} ${how} on ${fmtDay(paid.paidAt)}, but the pay is now ${moneyCents(pay ?? 0)}. Click to unmark, then mark again to save the new amount.`
+          : `Paid ${money(paid.amount)} ${how} on ${fmtDay(paid.paidAt)}. Click to mark as not paid.`
       }
     >
       {button}
@@ -403,7 +448,7 @@ export function PayrollTable({
                         )}
                       </td>
                       <td className={cn("px-2 py-2 text-center", p.paid[w.key] ? "bg-emerald-100" : COL.paid.cell)}>
-                        {!w.future && <PaidButton personId={p.id} week={w.key} pay={pay} paid={p.paid[w.key]} />}
+                        {!w.future && <PaidButton personId={p.id} name={p.name} week={w.key} weekLabel={w.label} pay={pay} paid={p.paid[w.key]} />}
                       </td>
                     </WeekCells>
                   );

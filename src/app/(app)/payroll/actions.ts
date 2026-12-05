@@ -50,8 +50,12 @@ export async function updateRates(
 }
 
 // Mark a week paid (stores the amounts at that moment) or unpaid (removes the record).
-export async function setPaid(employeeId: string, weekStart: string, paid: boolean) {
+const PAY_METHODS = ["account", "cash"] as const;
+export type PayMethod = (typeof PAY_METHODS)[number];
+
+export async function setPaid(employeeId: string, weekStart: string, paid: boolean, method: PayMethod = "account") {
   if (!(await canManagePayroll())) return { ok: false, error: "Not allowed" } as const;
+  if (!PAY_METHODS.includes(method)) return { ok: false, error: "Choose Account or Cash" } as const;
   const start = dateOnlyUTC(weekStart);
   if (isNaN(start.getTime()) || start.getUTCDay() !== 1) return { ok: false, error: "Not a valid week" } as const;
   const end = addDaysUTC(start, 6);
@@ -92,6 +96,7 @@ export async function setPaid(employeeId: string, weekStart: string, paid: boole
     totalAmount: (pay ?? 0) + extraTotal,
     status: "paid",
     paidAt: new Date(),
+    paymentMethod: method,
   };
   await prisma.weeklyPayroll.upsert({
     where: { employeeId_weekStartDate: { employeeId, weekStartDate: start } },

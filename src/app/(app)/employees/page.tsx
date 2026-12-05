@@ -203,16 +203,16 @@ export default async function EmployeesPage() {
           </Card>
           <Card className="min-w-0 flex flex-col">
             <CardHeader>
-              <CardTitle>Share of sales by salesperson (YTD)</CardTitle>
-              <p className="text-xs text-zinc-500">Each person&apos;s part of the team total. Adds up to 100%.</p>
+              <CardTitle>Average sales per day by salesperson (YTD)</CardTitle>
+              <p className="text-xs text-zinc-500">Own sales ÷ days worked, the same as Avg / day in the table below.</p>
             </CardHeader>
             <CardContent className="mt-auto">
               <RankedBarChart
                 people
-                kind="percent"
+                kind="money"
                 color="orange"
-                label="Share of sales"
-                data={employees.map((e) => ({ name: e.fullName, value: metrics[e.id]?.share ?? 0 }))}
+                label="Average per day"
+                data={employees.map((e) => ({ name: e.fullName, value: metrics[e.id]?.avgPerDay ?? 0 }))}
               />
             </CardContent>
           </Card>

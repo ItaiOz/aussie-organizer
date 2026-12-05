@@ -34,7 +34,8 @@ export async function salaryExpenseLines(): Promise<SalaryLine[]> {
       title: `Salary · ${p.employee.fullName} · ${dayLabel(p.weekStartDate)} – ${dayLabel(p.weekEndDate)}`,
       amount: p.totalAmount,
       category: SALARY_CATEGORY,
-      paidBy: "Account",
+      // Chosen when the week was marked paid; weeks marked before that choice existed were paid from the account
+      paidBy: p.paymentMethod === "cash" ? "Cash" : "Account",
       datePaid: businessDateUTC(p.paidAt ?? p.updatedAt),
       notes: parts.join(" · "),
       auto: true,
