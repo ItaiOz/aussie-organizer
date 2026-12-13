@@ -84,6 +84,8 @@ export async function setPaid(employeeId: string, weekStart: string, paid: boole
   if (work && (pay === null || !parts))
     return { ok: false, error: "Set the rates first" } as const;
   if (!work && extraTotal <= 0) return { ok: false, error: "Nothing to pay that week" } as const;
+  // Deductions can take a week below $0: nothing to pay, so it can't be marked paid
+  if ((pay ?? 0) + extraTotal <= 0) return { ok: false, error: "This week's pay is $0 or less, so there's nothing to pay" } as const;
 
   const amounts = {
     weekEndDate: end,
@@ -115,13 +117,14 @@ async function isPaid(employeeId: string, weekStart: Date) {
   return row?.status === "paid";
 }
 
-// Extra payments (bonus, refund, ...) on a person's week. Positive amounts only, reason required.
+// Extra payments (bonus, refund, ...) and deductions (negative, e.g. an earlier overpayment) on a person's week.
+// Reason required. A week's pay can go below $0; it just can't be marked paid then.
 export async function addExtra(employeeId: string, weekStart: string, amount: number, reason: string) {
   if (!(await canManagePayroll())) return { ok: false, error: "Not allowed" } as const;
   const start = dateOnlyUTC(weekStart);
   if (isNaN(start.getTime()) || start.getUTCDay() !== 1) return { ok: false, error: "Not a valid week" } as const;
   const value = Math.round(amount); // whole dollars
-  if (!Number.isFinite(value) || value <= 0 || value > 100000) return { ok: false, error: "Enter an amount above $0" } as const;
+  if (!Number.isFinite(value) || value === 0 || Math.abs(value) > 100000) return { ok: false, error: "Enter an amount other than $0" } as const;
   const why = reason.trim().slice(0, 200);
   if (!why) return { ok: false, error: "Add a reason" } as const;
   const employee = await prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true } });

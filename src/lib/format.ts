@@ -16,6 +16,9 @@ export function money(n: number | null | undefined) {
   return AUD.format(n ?? 0);
 }
 
+// Signed amount for extras and deductions: +$50 / −$300
+export const signedMoney = (n: number) => `${n < 0 ? "−" : "+"}${money(Math.abs(n))}`;
+
 // With cents, only where a difference under $1 matters (e.g. paid vs current pay)
 export function moneyCents(n: number | null | undefined) {
   return AUD_CENTS.format(n ?? 0);

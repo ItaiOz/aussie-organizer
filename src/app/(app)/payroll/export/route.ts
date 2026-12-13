@@ -137,7 +137,7 @@ export async function GET(req: Request) {
     ["Total sales", sum(all, (d) => d.sales), true],
     [`Base pay (${low.length} × $${base ?? 0})`, basePay, true],
     ["Commission", commission, true],
-    ["Extra payments", extraTotal, true],
+    ["Extra payments and deductions", extraTotal, true],
     ["Accommodation", -accomTotal, true],
   ];
   const sh = ws.addRow(["Summary"]);
@@ -174,9 +174,9 @@ export async function GET(req: Request) {
       r.getCell(6).numFmt = MONEY;
     }
     for (const x of w.extras) {
-      const r = ws.addRow(["Extra", null, x.reason, null, null, x.amount]);
+      const r = ws.addRow([x.amount < 0 ? "Deduction" : "Extra", null, x.reason, null, null, x.amount]);
       r.getCell(6).numFmt = MONEY;
-      r.font = { color: { argb: "FF047857" } };
+      r.font = { color: { argb: x.amount < 0 ? "FFBE123C" : "FF047857" } };
     }
     if (w.accommodation) {
       const inRange = Math.round((w.rangeTo.getTime() - w.rangeFrom.getTime()) / DAY_MS) + 1;

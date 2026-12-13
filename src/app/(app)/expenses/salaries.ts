@@ -27,7 +27,8 @@ export async function salaryExpenseLines(): Promise<SalaryLine[]> {
   });
   return paid.map((p) => {
     const parts = [`Base ${money(p.baseAmount)}`, `commission ${money(p.commissionAmount)}`];
-    if (p.bonusAmount) parts.push(`extras ${money(p.bonusAmount)}`);
+    if (p.bonusAmount > 0) parts.push(`extras ${money(p.bonusAmount)}`);
+    if (p.bonusAmount < 0) parts.push(`deductions −${money(-p.bonusAmount)}`);
     if (p.deductions) parts.push(`accommodation −${money(p.deductions)}`);
     return {
       id: `salary-${p.id}`,

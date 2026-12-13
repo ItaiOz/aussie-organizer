@@ -12,12 +12,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { money } from "@/lib/format";
+import { money, signedMoney } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { addExtra, removeExtra } from "./actions";
 
 export type PayrollExtra = { id: string; amount: number; reason: string };
 
-// Add or remove extra payments (bonus, refund, ...) for one person's week
+// Add or remove extra payments (bonus, refund, ...) and deductions (stored as negative amounts) for one person's week
 export function ExtrasDialog({
   target,
   extras,
@@ -34,6 +35,7 @@ export function ExtrasDialog({
   paid: boolean;
   onClose: () => void;
 }) {
+  const [kind, setKind] = useState<"add" | "deduct">("add");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [pending, start] = useTransition();
@@ -43,6 +45,7 @@ export function ExtrasDialog({
   const close = () => {
     setAmount("");
     setReason("");
+    setKind("add");
     onClose();
   };
 
@@ -53,11 +56,11 @@ export function ExtrasDialog({
     if (!(value > 0)) return toast.error("Enter an amount above $0");
     if (!reason.trim()) return toast.error("Add a reason");
     start(async () => {
-      const res = await addExtra(target.personId, target.week, value, reason);
+      const res = await addExtra(target.personId, target.week, kind === "deduct" ? -value : value, reason);
       if (!res.ok) return void toast.error(res.error);
       setAmount("");
       setReason("");
-      toast.success(`Added ${money(value)} for ${target.name}`);
+      toast.success(`${kind === "deduct" ? "Deducted" : "Added"} ${money(value)} for ${target.name}`);
     });
   };
 
@@ -67,7 +70,7 @@ export function ExtrasDialog({
       const res = await removeExtra(id);
       setRemoving(null);
       if (!res.ok) toast.error(res.error);
-      else toast.success("Payment removed");
+      else toast.success("Removed");
     });
   };
 
@@ -75,7 +78,7 @@ export function ExtrasDialog({
     <Dialog open={!!target} onOpenChange={(open) => !open && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Extra payments</DialogTitle>
+          <DialogTitle>Extra payments and deductions</DialogTitle>
           <DialogDescription>
             {target?.name} · {target?.weekLabel}
           </DialogDescription>
@@ -88,8 +91,8 @@ export function ExtrasDialog({
                 key={x.id}
                 className="flex items-center gap-2 px-3 py-2 text-sm"
               >
-                <span className="w-16 shrink-0 font-medium tabular-nums text-emerald-700">
-                  +{money(x.amount)}
+                <span className={cn("w-16 shrink-0 font-medium tabular-nums", x.amount < 0 ? "text-rose-600" : "text-emerald-700")}>
+                  {signedMoney(x.amount)}
                 </span>
                 <span className="min-w-0 flex-1 break-words text-zinc-700">
                   {x.reason}
@@ -112,9 +115,9 @@ export function ExtrasDialog({
               </li>
             ))}
             <li className="flex items-center justify-between bg-zinc-50 px-3 py-2 text-sm font-semibold">
-              <span>Total extras</span>
-              <span className="tabular-nums text-emerald-700">
-                +{money(total)}
+              <span>Net</span>
+              <span className={cn("tabular-nums", total < 0 ? "text-rose-600" : "text-emerald-700")}>
+                {signedMoney(total)}
               </span>
             </li>
           </ul>
@@ -122,6 +125,27 @@ export function ExtrasDialog({
 
         {!paid && (
           <form onSubmit={add} className="grid gap-3">
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-100 p-1" role="radiogroup" aria-label="Add or deduct">
+              {(["add", "deduct"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={kind === k}
+                  onClick={() => setKind(k)}
+                  className={cn(
+                    "rounded px-3 py-1.5 text-sm font-medium",
+                    kind === k
+                      ? k === "add"
+                        ? "bg-white text-emerald-700 shadow-sm"
+                        : "bg-white text-rose-600 shadow-sm"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  )}
+                >
+                  {k === "add" ? "+ Add payment" : "− Deduct"}
+                </button>
+              ))}
+            </div>
             <div className="grid grid-cols-[110px_1fr] gap-2">
               <div className="grid gap-1">
                 <Label htmlFor="extra-amount">Amount ($)</Label>
@@ -141,14 +165,14 @@ export function ExtrasDialog({
                 <Input
                   id="extra-reason"
                   maxLength={200}
-                  placeholder="e.g. Bonus – best week"
+                  placeholder={kind === "deduct" ? "e.g. Overpaid week 23–29 Nov" : "e.g. Bonus – best week"}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                 />
               </div>
             </div>
-            <Button type="submit" disabled={pending}>
-              Add payment
+            <Button type="submit" disabled={pending} variant={kind === "deduct" ? "destructive" : "default"}>
+              {kind === "deduct" ? "Deduct" : "Add payment"}
             </Button>
           </form>
         )}

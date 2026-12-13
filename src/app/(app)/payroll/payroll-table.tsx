@@ -5,7 +5,7 @@ import { Banknote, Check, Circle, CircleAlert, CircleCheck, Download, House, Lan
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/tip";
-import { money, moneyCents } from "@/lib/format";
+import { money, moneyCents, signedMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   ACCOMMODATION_MAX,
@@ -71,7 +71,14 @@ function PaidButton({
 }) {
   const [pending, start] = useTransition();
   const [asking, setAsking] = useState(false);
-  if (!paid && (pay === null || pay <= 0)) return <span className="inline-block w-4" />;
+  if (!paid && (pay === null || pay <= 0))
+    return pay !== null && pay < 0 ? (
+      <Tip content="Pay is below $0, so there is nothing to pay this week.">
+        <span className="inline-flex text-rose-300"><Circle className="h-4 w-4" /></span>
+      </Tip>
+    ) : (
+      <span className="inline-block w-4" />
+    );
   const changed = paid && pay !== null && Math.abs(paid.amount - pay) > 0.005;
   const save = (next: boolean, method?: PayMethod) =>
     start(async () => {
@@ -224,7 +231,7 @@ export function PayrollTable({
   // Earned pay plus extra payments. A week with extras but no days worked pays just the extras.
   const payOf = (p: PayrollPerson, week: string) => {
     const extra = extrasOf(p, week);
-    if (!p.work[week]) return extra > 0 ? extra : null;
+    if (!p.work[week]) return extra !== 0 ? extra : null;
     const earned = weeklyPay(p.work[week], ratesOf(p.id).dailyBase, ratesOf(p.id).commissionPct, ratesOf(p.id).accommodation);
     return earned === null ? null : earned + extra;
   };
@@ -403,22 +410,26 @@ export function PayrollTable({
                   const work = p.work[w.key];
                   const pay = payOf(p, w.key);
                   const extra = extrasOf(p, w.key);
+                  const hasExtras = (p.extras[w.key]?.length ?? 0) > 0;
                   return (
                     <WeekCells key={w.key}>
                       <td className={cn(daysCell, weekEdge, COL.days.cell)}>{work ? work.days : dash}</td>
                       <td className={cn(cell, COL.sales.cell)}>{work ? money(work.sales) : dash}</td>
                       <td className={cn("px-1 py-2 text-center whitespace-nowrap", COL.extras.cell)}>
-                        {extra > 0 ? (
+                        {hasExtras ? (
                           <button
                             type="button"
                             onClick={() => setExtrasFor({ personId: p.id, week: w.key })}
-                            aria-label={`Extra payments for ${p.name}, ${w.label}`}
-                            className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium tabular-nums text-emerald-800 hover:bg-emerald-200"
+                            aria-label={`Extra payments and deductions for ${p.name}, ${w.label}`}
+                            className={cn(
+                              "rounded px-1.5 py-0.5 text-xs font-medium tabular-nums",
+                              extra < 0 ? "bg-rose-100 text-rose-700 hover:bg-rose-200" : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                            )}
                           >
-                            +{money(extra)}
+                            {signedMoney(extra)}
                           </button>
                         ) : w.future ? null : p.paid[w.key] ? (
-                          <Tip content="This week is paid. Unmark it to add an extra payment.">
+                          <Tip content="This week is paid. Unmark it to add an extra payment or deduction.">
                             <span className="inline-flex p-1 text-zinc-200">
                               <Plus className="h-3.5 w-3.5" />
                             </span>
@@ -427,7 +438,7 @@ export function PayrollTable({
                           <button
                             type="button"
                             onClick={() => setExtrasFor({ personId: p.id, week: w.key })}
-                            aria-label={`Add extra payment for ${p.name}, ${w.label}`}
+                            aria-label={`Add extra payment or deduction for ${p.name}, ${w.label}`}
                             className="rounded p-1 text-zinc-300 hover:bg-white hover:text-zinc-600"
                           >
                             <Plus className="h-3.5 w-3.5" />
@@ -437,7 +448,7 @@ export function PayrollTable({
                       <td className={cn(cell, COL.total.cell, "font-medium", pay !== null && pay < 0 ? "text-rose-600" : "text-emerald-700")}>
                         {pay === null ? (
                           dash
-                        ) : work || extra > 0 ? (
+                        ) : work || hasExtras ? (
                           <Tip content={payBreakdown(work, ratesOf(p.id), p.extras[w.key] ?? [])}>
                             <span className="cursor-help underline decoration-amber-500 decoration-dotted underline-offset-4">
                               {money(pay)}
@@ -455,8 +466,8 @@ export function PayrollTable({
                 })}
                 <td className={cn(daysCell, weekEdge, COL.days.cell)}>{season.days || dash}</td>
                 <td className={cn(cell, COL.sales.cell)}>{season.sales ? money(season.sales) : dash}</td>
-                <td className={cn(cell, COL.extras.cell, "text-emerald-700")}>{season.extras ? `+${money(season.extras)}` : dash}</td>
-                <td className={cn(cell, COL.total.cell, "font-semibold text-emerald-700")}>{season.pay ? money(season.pay) : dash}</td>
+                <td className={cn(cell, COL.extras.cell, tone(season.extras))}>{season.extras ? signedMoney(season.extras) : dash}</td>
+                <td className={cn(cell, COL.total.cell, "font-semibold", tone(season.pay))}>{season.pay ? money(season.pay) : dash}</td>
               </tr>
             );
           })}
@@ -467,8 +478,8 @@ export function PayrollTable({
               <WeekCells key={weeks[i].key}>
                 <td className={cn(daysCell, weekEdge)}>{t.days || dash}</td>
                 <td className={cell}>{t.sales ? money(t.sales) : dash}</td>
-                <td className={cn(cell, "text-emerald-700")}>{t.extras ? `+${money(t.extras)}` : dash}</td>
-                <td className={cn(cell, "text-emerald-700")}>{t.pay ? money(t.pay) : dash}</td>
+                <td className={cn(cell, tone(t.extras))}>{t.extras ? signedMoney(t.extras) : dash}</td>
+                <td className={cn(cell, tone(t.pay))}>{t.pay ? money(t.pay) : dash}</td>
                 <td
                   className={cn(
                     "px-2 py-2 text-center text-xs font-medium whitespace-nowrap",
@@ -481,8 +492,8 @@ export function PayrollTable({
             ))}
             <td className={cn(daysCell, weekEdge)}>{grand.days || dash}</td>
             <td className={cell}>{grand.sales ? money(grand.sales) : dash}</td>
-            <td className={cn(cell, "text-emerald-700")}>{grand.extras ? `+${money(grand.extras)}` : dash}</td>
-            <td className={cn(cell, "text-emerald-700")}>{grand.pay ? money(grand.pay) : dash}</td>
+            <td className={cn(cell, tone(grand.extras))}>{grand.extras ? signedMoney(grand.extras) : dash}</td>
+            <td className={cn(cell, tone(grand.pay))}>{grand.pay ? money(grand.pay) : dash}</td>
           </tr>
         </tbody>
       </table>
@@ -502,6 +513,9 @@ export function PayrollTable({
 }
 
 // Tooltip text: commission days, base days, accommodation and extra payments
+// Green for money owed to the person, red once it goes below $0
+const tone = (n: number) => (n < 0 ? "text-rose-600" : "text-emerald-700");
+
 function payBreakdown(
   work: WeekWork | undefined,
   r: { dailyBase: number | null; commissionPct: number | null; accommodation: number | null },
@@ -521,7 +535,7 @@ function payBreakdown(
       );
     if (r.accommodation) lines.push(`Accommodation: −${money(r.accommodation)}`);
   }
-  for (const x of extras) lines.push(`${x.reason}: +${money(x.amount)}`);
+  for (const x of extras) lines.push(`${x.reason}: ${signedMoney(x.amount)}`);
   return lines.join(" · ");
 }
 
