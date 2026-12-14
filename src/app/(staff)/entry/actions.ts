@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { dateOnlyUTC, wholeDollars } from "@/lib/format";
 import { Prisma } from "@prisma/client";
 import { getOwnedIds, saveOwnedIds } from "./session-entries";
+import { salesGapError } from "./sales-check";
 
 export type StaffEntryInput = {
   centerId: string;
@@ -46,6 +47,8 @@ function validate(args: StaffEntryInput, tzOffset: number): string | null {
   for (const es of args.employeeSales) {
     if (!es.employeeId || isNaN(es.amount) || es.amount < 0) return "Check the salespeople rows";
   }
+  const gapError = salesGapError(args.cashAmount, args.cardAmount, args.refundAmount, args.employeeSales.map((es) => es.amount));
+  if (gapError) return gapError;
   for (const ex of args.expenses) {
     if (!ex.title.trim() || isNaN(ex.amount) || wholeDollars(ex.amount) <= 0) return "Each expense needs a title and a positive amount";
   }

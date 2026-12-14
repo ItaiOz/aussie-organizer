@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { money, fmtDate } from "@/lib/format";
 import { submitEntry, updateMyEntry, deleteMyEntry, type StaffEntryInput } from "./actions";
+import { gapTooBig, salesGap, salesGapError } from "./sales-check";
 
 type Center = { id: string; name: string };
 type Emp = { id: string; fullName: string };
@@ -96,6 +97,10 @@ export function EntryScreen({
   };
 
   const total = Number(cash || 0) + Number(card || 0) - Number(refund || 0);
+  // Salespeople vs cash + credit: flagged only after a submit attempt, and it clears once fixed
+  const peopleAmounts = saleRows.filter((r) => r.amount.trim() !== "").map((r) => Number(r.amount));
+  const gap = salesGap(Number(cash || 0), Number(card || 0), Number(refund || 0), peopleAmounts);
+  const showGap = showErrors && gapTooBig(gap.gap);
 
   const todays = submissions.filter((s) => format(new Date(s.createdAt), "yyyy-MM-dd") === today);
 
@@ -132,6 +137,12 @@ export function EntryScreen({
       if (saleRows.some(missingPerson)) {
         setShowErrors(true);
         toast.error("Pick a salesperson for each amount");
+        return;
+      }
+      const gapError = salesGapError(Number(cash), Number(card), Number(refund || 0), peopleAmounts);
+      if (gapError) {
+        setShowErrors(true);
+        toast.error(gapError);
         return;
       }
       const input: StaffEntryInput = {
@@ -283,6 +294,17 @@ export function EntryScreen({
               <span className="text-zinc-500">Total (cash + credit − refunds)</span>
               <span className={"font-semibold " + (total < 0 ? "text-red-600" : "")}>{money(total)}</span>
             </div>
+            {showGap && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
+                <span>Salespeople total</span>
+                <span className="text-right">
+                  <span className="font-semibold">{money(gap.people)}</span>
+                  <span className="block text-xs">
+                    {money(Math.abs(gap.gap))} {gap.gap < 0 ? "lower" : "higher"} than {gap.gap < 0 && gap.net < gap.gross ? "the total after refunds" : "cash + credit"}
+                  </span>
+                </span>
+              </div>
+            )}
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
