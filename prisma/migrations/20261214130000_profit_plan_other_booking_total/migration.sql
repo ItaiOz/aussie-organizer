@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE "ProfitPlan" ADD COLUMN     "bookingTotal" DOUBLE PRECISION,
+ADD COLUMN     "other" DOUBLE PRECISION NOT NULL DEFAULT 0;
+

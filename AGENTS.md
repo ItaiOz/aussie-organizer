@@ -31,11 +31,10 @@ Stack: Next.js 16 (App Router, `src/proxy.ts` instead of middleware), TypeScript
 | Expenses: fixed categories in `expenses/categories.ts`, totals, paid-by | `/expenses` | done |
 | Dashboard: KPIs + sales chart | `/dashboard` | done |
 | Weekly payroll: base hours × rate + commission + bonuses − deductions (incl. rent share) | `/payroll` | basic |
-| Apartments (employee housing) + assignments | `/apartments` | basic |
-| Inventory, suppliers | `/inventory`, `/suppliers` | read-only lists |
-| Purchase orders, settings | `/orders`, `/settings` | stubs |
+| Profit calculator: a card per booked centre: sales so far + projected sales to Christmas − centre booking payments (matched by centre name from "Centre bookings" expenses) − 20% stock − 20% staff − GST (1/11, included in sales) − accommodation/car rental/petrol/other entered per centre (`ProfitPlan`). Optional booking total per centre shows "Booking fully paid / not fully paid" (no total = not fully paid; profit still uses what was paid). Side panel: all-centres total, profit by centre ($ or %), where the income goes, bookings status. | `/profit` | done |
+| Settings | `/settings` | stub |
 
-Not built yet: shift/hours tracking (payroll depends on it), automatic rent-share deduction in payroll, purchase orders, full shift calendar. Sales are entered manually; there is no POS integration.
+Not built yet: shift/hours tracking (payroll depends on it), full shift calendar. Apartments, inventory, suppliers and purchase orders were removed (14 Dec 2026, tables dropped); don't bring them back unless asked. Sales are entered manually; there is no POS integration.
 
 ## Code map
 

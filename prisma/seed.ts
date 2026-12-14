@@ -8,17 +8,9 @@ const prisma = new PrismaClient();
 async function main() {
   console.log("Seeding...");
 
-  await prisma.purchaseOrderItem.deleteMany();
-  await prisma.purchaseOrder.deleteMany();
-  await prisma.stockMovement.deleteMany();
-  await prisma.stockLevel.deleteMany();
-  await prisma.product.deleteMany();
-  await prisma.supplier.deleteMany();
   await prisma.weeklyPayroll.deleteMany();
   await prisma.employeeSale.deleteMany();
   await prisma.dailySale.deleteMany();
-  await prisma.apartmentAssignment.deleteMany();
-  await prisma.apartment.deleteMany();
   await prisma.employee.deleteMany();
   await prisma.shoppingCenter.deleteMany();
   await prisma.user.deleteMany();

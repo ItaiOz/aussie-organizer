@@ -11,10 +11,7 @@ import {
   ClipboardPen,
   Wallet,
   Banknote,
-  Home,
-  Package,
-  ShoppingCart,
-  Truck,
+  Calculator,
   Settings,
   LogOut,
   Menu,
@@ -30,10 +27,7 @@ const NAV = [
   { href: "/entry", label: "Daily entry", icon: ClipboardPen },
   { href: "/payroll", label: "Weekly payroll", icon: Wallet },
   { href: "/expenses", label: "Expenses", icon: Banknote },
-  { href: "/apartments", label: "Apartments", icon: Home },
-  { href: "/inventory", label: "Inventory", icon: Package },
-  { href: "/orders", label: "Orders", icon: ShoppingCart },
-  { href: "/suppliers", label: "Suppliers", icon: Truck },
+  { href: "/profit", label: "Profit calculator", icon: Calculator },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

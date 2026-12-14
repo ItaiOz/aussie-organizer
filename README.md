@@ -2,7 +2,7 @@
 
 Internal business manager for a multi-location retail operation in Australia.
 Tracks shopping centers (leasing pipeline), employees, daily sales, weekly
-payroll, and employee housing apartments.
+payroll, and a profit calculator.
 
 ## Stack
 
@@ -71,10 +71,7 @@ src/
       employees/   Employees + sales rollup
       sales/       Daily sales entry (cash + credit), weekly by-center pivot
       payroll/     Weekly payroll — generate drafts, edit, mark paid
-      apartments/  Employee housing + assignments
-      inventory/   Stock-on-hand (global)
-      orders/      (stub)
-      suppliers/   Supplier directory
+      profit/      Profit calculator per centre
       settings/    (stub)
     login/         Sign-in page
     api/auth/      NextAuth handlers
