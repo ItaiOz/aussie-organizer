@@ -53,7 +53,7 @@ export default async function ProfitPage() {
       name: c.name,
       salesSoFar,
       reports,
-      bookings: lines,
+      bookedDates: c.bookedFrom && c.bookedTo ? `${dayLabel(c.bookedFrom)} – ${dayLabel(c.bookedTo)}` : null,
       centreCost: lines.reduce((a, l) => a + l.amount, 0),
       avgPerDay,
       daysLeft,
@@ -67,7 +67,7 @@ export default async function ProfitPage() {
     <>
       <PageHeader
         title="Profit calculator"
-        description="Sales so far + your projection to Christmas, less the centre booking, stock (20%), staff (20%), GST and your own costs."
+        description="Sales so far + your expected sales to Christmas, less the centre booking, stock (20%), staff (20%), GST and your own costs."
       />
       <PageBody>
         <ProfitCalculator rows={rows} unmatched={unmatched} />

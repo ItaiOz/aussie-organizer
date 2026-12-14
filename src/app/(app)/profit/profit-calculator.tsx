@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,7 @@ export type CentreRow = {
   name: string;
   salesSoFar: number;
   reports: number;
-  bookings: { date: string; title: string; amount: number }[];
+  bookedDates: string | null;
   centreCost: number;
   avgPerDay: number;
   daysLeft: number;
@@ -229,7 +229,7 @@ function CentreCard({
   // Fully paid only when the payments cover the booking total; with no total entered it isn't confirmed, so not fully paid
   const fullyPaid = !!status?.fullyPaid;
   // Says "booking" so it can't be read as the income being unpaid
-  const statusText = fullyPaid ? "Booking fully paid" : status ? `Booking not fully paid · ${money(status.left)} left` : "Booking not fully paid";
+  const statusText = fullyPaid ? "Booking paid" : status ? `Booking not fully paid · ${money(status.left)} left` : "Booking not fully paid";
   const statusTone = fullyPaid ? "text-emerald-700" : "text-amber-700";
 
   return (
@@ -245,10 +245,13 @@ function CentreCard({
             <ChevronDown
               className={cn("h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-300", !open && "-rotate-90")}
             />
-            {row.name}
+            <span>
+              {row.name} <span className={cn("whitespace-nowrap text-xs font-medium", statusTone)}>· {statusText}</span>
+            </span>
           </div>
           <div className="mt-0.5 pl-5 text-xs text-zinc-500">
-            Income {money(b.income)} · <span className={statusTone}>{statusText}</span>
+            Sales {money(row.salesSoFar)} · Expected {money(b.income - row.salesSoFar)} ·{" "}
+            <span className="font-medium text-zinc-700">Total {money(b.income)}</span>
             {dirty && <span className="text-amber-700"> · unsaved</span>}
           </div>
         </div>
@@ -272,7 +275,7 @@ function CentreCard({
             />
             <Field
               id={`${row.id}-projected`}
-              label={`Projected sales to Christmas (${days})`}
+              label={`Expected sales to Christmas (${days})`}
               value={draft.projectedSales}
               onChange={(v) => onChange("projectedSales", v)}
             />
@@ -290,37 +293,13 @@ function CentreCard({
             )}
             <Line label="Income" value={money(b.income)} strong border />
 
-            <details className="group py-1.5">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
-                <span className="flex items-center gap-1 text-zinc-700">
-                  <ChevronRight className="h-3.5 w-3.5 text-zinc-400 transition-transform group-open:rotate-90" />− Centre cost{" "}
-                  <span className={cn("text-xs font-medium", statusTone)}>
-                    {fullyPaid ? "Fully paid" : "Not fully paid"}
-                  </span>
-                </span>
-                <span className="tabular-nums">{money(b.centreCost)}</span>
-              </summary>
-              <ul className="mt-1 space-y-0.5 pl-5 text-xs text-zinc-500">
-                {row.bookings.length === 0 && <li>No “Centre bookings” expenses found for this centre.</li>}
-                {row.bookings.map((l, i) => (
-                  <li key={i} className="flex justify-between gap-3">
-                    <span>
-                      {l.date} · {l.title}
-                    </span>
-                    <span className="tabular-nums">{money(l.amount)}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-            <div className="pl-5">
-              <Field
-                id={`${row.id}-booking`}
-                label="Booking total"
-                hint={status && !status.fullyPaid ? `${money(status.left)} still to pay (not counted below)` : undefined}
-                value={draft.bookingTotal}
-                onChange={(v) => onChange("bookingTotal", v)}
-                small
-              />
+            <div className="flex items-center justify-between gap-3 py-1.5">
+              <span className="text-zinc-700">
+                − Centre cost{" "}
+                <span className="text-xs text-zinc-500">· {row.bookedDates ?? "dates not set"} · </span>
+                <span className={cn("text-xs font-medium", statusTone)}>{fullyPaid ? "Paid" : "Not fully paid"}</span>
+              </span>
+              <span className="tabular-nums">{money(b.centreCost)}</span>
             </div>
             <Line label="− Stock 20%" value={money(b.stock)} />
             <Line label="− Employees 20%" value={money(b.staff)} />
@@ -335,7 +314,7 @@ function CentreCard({
               />
             ))}
             <div className="flex items-center justify-between gap-3 border-t border-zinc-200 pt-3 text-base font-semibold">
-              <span>Projected profit</span>
+              <span>Expected profit</span>
               <span className={cn("tabular-nums", tone(b.profit))}>
                 {money(b.profit)} <span className="text-sm font-medium">{pctLabel(b.margin)}</span>
               </span>
