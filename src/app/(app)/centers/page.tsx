@@ -24,7 +24,7 @@ export default async function CentersPage() {
   return (
     <>
       <PageHeader
-        title="Shopping centers"
+        title="Bookings"
         description="Leasing pipeline — drag cards between columns, or tap a card to edit"
         action={<NewCenterButton />}
       />

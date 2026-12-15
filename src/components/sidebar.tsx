@@ -21,7 +21,7 @@ import {
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/centers", label: "Shopping centers", icon: Building2 },
+  { href: "/centers", label: "Bookings", icon: Building2 },
   { href: "/employees", label: "Employees", icon: Users },
   { href: "/sales", label: "Sales", icon: Receipt },
   { href: "/entry", label: "Daily entry", icon: ClipboardPen },

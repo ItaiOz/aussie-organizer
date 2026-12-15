@@ -239,6 +239,11 @@ export function lowAttendanceWeeks(
 // load, so new, edited or late entries always show; dated the week's Sunday.
 export const END_OF_DAY_CATEGORY = "End-of-day expenses";
 
+// Fuel bought with a centre's cash goes to Petrol (one line each), not the weekly end-of-day line.
+// Matched by the title staff type on the report.
+const FUEL_WORDS = /petrol|fuel|\bgas\b|gasoline|gasolina|diesel|unleaded|דלק/i;
+export const isFuel = (title: string) => FUEL_WORDS.test(title);
+
 export type EndOfDayWeek = {
   weekStart: Date;
   weekEnd: Date;
