@@ -336,7 +336,14 @@ export function weeklyPayParts(work: WeekWork | undefined, dailyBase: number | n
 export const ACCOMMODATION_MIN = 0;
 export const ACCOMMODATION_MAX = 200;
 
-// Accommodation is a weekly amount, taken off only in weeks the person worked.
+// Accommodation is a weekly amount for 6 nights. Working n days means n + 1 nights, so a week with
+// n days takes off (n + 1)/6 of it; 5 or more days takes the full amount, no days takes nothing.
+export const ACCOMMODATION_FULL_NIGHTS = 6;
+export const accommodationNights = (daysWorked: number) => (daysWorked > 0 ? Math.min(daysWorked + 1, ACCOMMODATION_FULL_NIGHTS) : 0);
+export function accommodationFor(daysWorked: number, weekly: number | null) {
+  return ((weekly ?? 0) * accommodationNights(daysWorked)) / ACCOMMODATION_FULL_NIGHTS;
+}
+
 export function weeklyPay(
   work: WeekWork | undefined,
   dailyBase: number | null,
@@ -345,5 +352,5 @@ export function weeklyPay(
 ) {
   const parts = weeklyPayParts(work, dailyBase, commissionPct);
   if (!parts) return null;
-  return parts.base + parts.commission - (accommodation ?? 0);
+  return parts.base + parts.commission - accommodationFor(work!.days, accommodation);
 }

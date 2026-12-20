@@ -2,8 +2,8 @@ import ExcelJS from "exceljs";
 import { auth } from "../../../../../auth";
 import { prisma } from "@/lib/prisma";
 import { businessTodayUTC, dateOnlyUTC } from "@/lib/format";
-import { addDaysUTC, dayLabel, DAY_MS, seasonStart } from "@/lib/season";
-import { dayPay as ruleDayPay } from "@/lib/metrics";
+import { addDaysUTC, dayLabel, seasonStart } from "@/lib/season";
+import { ACCOMMODATION_FULL_NIGHTS, accommodationFor, accommodationNights, dayPay as ruleDayPay } from "@/lib/metrics";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +14,8 @@ const MONEY = '"$"#,##0';
 
 // One person's payroll for a date range, as an Excel file: a summary, then each Monday–Sunday week day by day.
 // Same rule as Weekly payroll: each day pays commission on own sales, or the daily base if that's higher.
-// Accommodation is weekly, taken off pro rata for the part of a week inside the range (e.g. Mon–Tue = 2/7),
-// only if the person worked in that part.
+// Accommodation is weekly (6 nights): days worked + 1 nights, out of 6, counting the days worked
+// inside the range (5 or more days is the full week).
 export async function GET(req: Request) {
   const session = await auth();
   const role = (session?.user as { role?: string } | undefined)?.role;
@@ -90,7 +90,6 @@ export async function GET(req: Request) {
       }));
     const wx = extras.filter((x) => iso(x.weekStart) === iso(mon)).map((x) => ({ reason: x.reason, amount: x.amount }));
     if (!wd.length && !wx.length) continue;
-    const daysInRange = Math.round((rangeTo.getTime() - rangeFrom.getTime()) / DAY_MS) + 1;
     const p = paid.find((x) => iso(x.weekStartDate) === iso(mon));
     weeks.push({
       start: mon,
@@ -98,7 +97,7 @@ export async function GET(req: Request) {
       rangeTo,
       days: wd,
       extras: wx,
-      accommodation: wd.length ? (accom * daysInRange) / 7 : 0,
+      accommodation: accommodationFor(wd.length, accom),
       paid: p && { amount: p.totalAmount, paidAt: p.paidAt },
     });
   }
@@ -179,11 +178,11 @@ export async function GET(req: Request) {
       r.font = { color: { argb: x.amount < 0 ? "FFBE123C" : "FF047857" } };
     }
     if (w.accommodation) {
-      const inRange = Math.round((w.rangeTo.getTime() - w.rangeFrom.getTime()) / DAY_MS) + 1;
+      const nights = accommodationNights(w.days.length);
       const r = ws.addRow([
         "Accommodation",
         null,
-        inRange < 7 ? `$${accom} × ${inRange}/7 days` : `$${accom} a week`,
+        nights < ACCOMMODATION_FULL_NIGHTS ? `$${accom} × ${nights}/6 nights (${w.days.length} days worked)` : `$${accom} a week`,
         null,
         null,
         -w.accommodation,

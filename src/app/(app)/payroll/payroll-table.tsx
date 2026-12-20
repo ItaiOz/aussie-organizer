@@ -8,8 +8,11 @@ import { Tip } from "@/components/tip";
 import { money, moneyCents, signedMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
+  ACCOMMODATION_FULL_NIGHTS,
   ACCOMMODATION_MAX,
   ACCOMMODATION_MIN,
+  accommodationFor,
+  accommodationNights,
   COMMISSION_OPTIONS,
   DAILY_BASE_OPTIONS,
   weeklyPay,
@@ -229,7 +232,9 @@ export function PayrollTable({
   const ratesOf = (id: string) => drafts[id] ?? rates[id];
   const extrasOf = (p: PayrollPerson, week: string) => (p.extras[week] ?? []).reduce((t, x) => t + x.amount, 0);
   // Earned pay plus extra payments. A week with extras but no days worked pays just the extras.
+  // A paid week shows what was paid, even if the rules or rates have changed since
   const payOf = (p: PayrollPerson, week: string) => {
+    if (p.paid[week]) return p.paid[week].amount;
     const extra = extrasOf(p, week);
     if (!p.work[week]) return extra !== 0 ? extra : null;
     const earned = weeklyPay(p.work[week], ratesOf(p.id).dailyBase, ratesOf(p.id).commissionPct, ratesOf(p.id).accommodation);
@@ -373,7 +378,7 @@ export function PayrollTable({
                         {rates[p.id].accommodation !== null && (
                           <span
                             className={accomPill}
-                            title={`Accommodation: $${rates[p.id].accommodation} taken off each week worked`}
+                            title={`Accommodation: $${rates[p.id].accommodation} a week (6 nights); a short week takes off (days worked + 1)/6`}
                           >
                             <House className="h-3 w-3" />−${rates[p.id].accommodation}
                           </span>
@@ -449,7 +454,7 @@ export function PayrollTable({
                         {pay === null ? (
                           dash
                         ) : work || hasExtras ? (
-                          <Tip content={payBreakdown(work, ratesOf(p.id), p.extras[w.key] ?? [])}>
+                          <Tip content={p.paid[w.key] ? `Paid ${money(p.paid[w.key].amount)}, worked out with the rates and rules when it was marked paid` : payBreakdown(work, ratesOf(p.id), p.extras[w.key] ?? [])}>
                             <span className="cursor-help underline decoration-amber-500 decoration-dotted underline-offset-4">
                               {money(pay)}
                             </span>
@@ -533,7 +538,14 @@ function payBreakdown(
       lines.push(
         `${plural(parts.baseDays)} where commission was under the base, base: ${parts.baseDays} × ${money(r.dailyBase)} = ${money(parts.base)}`
       );
-    if (r.accommodation) lines.push(`Accommodation: −${money(r.accommodation)}`);
+    if (r.accommodation) {
+      const nights = accommodationNights(work.days);
+      lines.push(
+        nights < ACCOMMODATION_FULL_NIGHTS
+          ? `Accommodation: ${money(r.accommodation)} × ${nights}/6 nights = −${money(accommodationFor(work.days, r.accommodation))}`
+          : `Accommodation: −${money(r.accommodation)}`
+      );
+    }
   }
   for (const x of extras) lines.push(`${x.reason}: ${signedMoney(x.amount)}`);
   return lines.join(" · ");

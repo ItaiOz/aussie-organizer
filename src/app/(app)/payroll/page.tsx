@@ -87,7 +87,7 @@ export default async function PayrollPage() {
           sales, or the daily base if the commission would be lower (never both). Tap a Total
           for the breakdown.
           Tap + in a week&apos;s Extras column to add a bonus or other extra payment, or a deduction (with a reason); tap the
-          amount to see or remove them. A week&apos;s pay can go below $0 (shown in red); it can&apos;t be marked paid until it&apos;s above $0. Accommodation is taken off once a week, only in weeks the person worked. Click the pencil to change a person&apos;s rates, then the tick to save. Click the
+          amount to see or remove them. A week&apos;s pay can go below $0 (shown in red); it can&apos;t be marked paid until it&apos;s above $0. Accommodation is a weekly amount for 6 nights: a week takes off (days worked + 1)/6 of it, the full amount from 5 days, nothing with no days. Click the pencil to change a person&apos;s rates, then the tick to save. Click the
           circle next to a week&apos;s pay to mark it paid: it&apos;s added to Expenses under Salaries, and removed
           again if you unmark it.
         </p>

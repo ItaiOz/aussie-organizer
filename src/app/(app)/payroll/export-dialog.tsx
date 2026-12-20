@@ -62,7 +62,7 @@ export function ExportDialog({
           </a>
         </Button>
         <p className="text-xs text-zinc-500">
-          Accommodation for a week that&apos;s only partly in the range is taken off pro rata (e.g. Mon–Tue = 2/7).
+          Accommodation is a 6-night week: each week takes off (days worked + 1)/6 of it, full from 5 days. In a week only partly in the range, only the days worked inside the range count.
         </p>
       </DialogContent>
     </Dialog>

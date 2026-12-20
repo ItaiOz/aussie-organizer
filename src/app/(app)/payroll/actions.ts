@@ -6,6 +6,7 @@ import { dateOnlyUTC } from "@/lib/format";
 import { addDaysUTC } from "@/lib/season";
 import {
   ACCOMMODATION_MAX,
+  accommodationFor,
   ACCOMMODATION_MIN,
   COMMISSION_OPTIONS,
   DAILY_BASE_OPTIONS,
@@ -94,7 +95,7 @@ export async function setPaid(employeeId: string, weekStart: string, paid: boole
     salesTotal: work?.sales ?? 0,
     commissionAmount: parts?.commission ?? 0,
     bonusAmount: extraTotal,
-    deductions: work ? employee.accommodation ?? 0 : 0,
+    deductions: accommodationFor(work?.days ?? 0, employee.accommodation),
     totalAmount: (pay ?? 0) + extraTotal,
     status: "paid",
     paidAt: new Date(),
