@@ -20,15 +20,16 @@ export type CentreRow = {
   avgPerDay: number;
   daysLeft: number;
   plan: PlanInputs;
+  // Sum of the season's booking totals (null when one is missing); paidTo: last day paid without a gap
   bookingTotal: number | null;
+  paidTo: string | null;
   savedAt: string | null;
 };
 
 // Everything typed on a card, as the input strings
-type Draft = Record<keyof PlanInputs | "bookingTotal", string>;
+type Draft = Record<keyof PlanInputs, string>;
 type Saved = {
   plan: PlanInputs;
-  bookingTotal: number | null;
   at: string | null;
 };
 
@@ -43,13 +44,12 @@ const COST_FIELDS: {
 ];
 
 const str = (n: number | null) => (n ? String(n) : "");
-const toDraft = (p: PlanInputs, bookingTotal: number | null): Draft => ({
+const toDraft = (p: PlanInputs): Draft => ({
   projectedSales: str(p.projectedSales),
   accommodation: str(p.accommodation),
   car: str(p.car),
   petrol: str(p.petrol),
   other: str(p.other),
-  bookingTotal: str(bookingTotal),
 });
 const num = (s: string) => {
   const n = Number(s);
@@ -62,11 +62,9 @@ const planOf = (d: Draft): PlanInputs => ({
   petrol: num(d.petrol),
   other: num(d.other),
 });
-const bookingOf = (d: Draft) => (num(d.bookingTotal) > 0 ? num(d.bookingTotal) : null);
 const isDirty = (d: Draft, s: Saved) => {
   const p = planOf(d);
-  const plan = (Object.keys(p) as (keyof PlanInputs)[]).some((k) => Math.round(p[k]) !== Math.round(s.plan[k]));
-  return plan || Math.round(bookingOf(d) ?? 0) !== Math.round(s.bookingTotal ?? 0);
+  return (Object.keys(p) as (keyof PlanInputs)[]).some((k) => Math.round(p[k]) !== Math.round(s.plan[k]));
 };
 
 // Built from parts, not toLocaleString: the server and browsers join date and time differently
@@ -92,15 +90,19 @@ const tone = (n: number) => (n < 0 ? "text-rose-600" : "text-emerald-700");
 export function ProfitCalculator({
   rows,
   unmatched,
+  season,
+  seasonLabel,
 }: {
   rows: CentreRow[];
   unmatched: { date: string; title: string; amount: number }[];
+  season: string;
+  seasonLabel: string;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
-    Object.fromEntries(rows.map((r) => [r.id, toDraft(r.plan, r.bookingTotal)])),
+    Object.fromEntries(rows.map((r) => [r.id, toDraft(r.plan)])),
   );
   const [saved, setSaved] = useState<Record<string, Saved>>(() =>
-    Object.fromEntries(rows.map((r) => [r.id, { plan: r.plan, bookingTotal: r.bookingTotal, at: r.savedAt }])),
+    Object.fromEntries(rows.map((r) => [r.id, { plan: r.plan, at: r.savedAt }])),
   );
   const [open, setOpen] = useState<Set<string>>(() => new Set());
 
@@ -126,14 +128,14 @@ export function ProfitCalculator({
     requestAnimationFrame(() => document.getElementById(`centre-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
 
-  if (rows.length === 0) return <p className="text-sm text-zinc-500">No booked centres yet.</p>;
+  if (rows.length === 0) return <p className="text-sm text-zinc-500">No centres booked in {seasonLabel} yet.</p>;
 
   return (
     // Phones: total, summaries, cards (one column). Wide screens: total + cards on the left, summaries on the right.
     <div className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
       <Card className="lg:col-start-1">
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">All centres to Christmas</CardTitle>
+          <CardTitle className="text-base">All centres · {seasonLabel}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -151,7 +153,7 @@ export function ProfitCalculator({
       </Card>
 
       <aside className="space-y-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-        <Summary rows={rows} breakdowns={breakdowns} total={total} drafts={drafts} onPick={openAndShow} />
+        <Summary rows={rows} breakdowns={breakdowns} total={total} onPick={openAndShow} />
       </aside>
 
       <div className="space-y-4 lg:col-start-1">
@@ -170,6 +172,7 @@ export function ProfitCalculator({
           <CentreCard
             key={r.id}
             row={r}
+            season={season}
             draft={drafts[r.id]}
             saved={saved[r.id]}
             b={breakdowns[r.id]}
@@ -182,7 +185,7 @@ export function ProfitCalculator({
 
         {unmatched.length > 0 && (
           <div className="rounded-md bg-amber-50 p-3 text-xs text-amber-800">
-            Not counted (no centre found in the title):{" "}
+            Booking payments not attached to a booking, so not counted (edit them on Expenses to pick the booking):{" "}
             {unmatched.map((u) => `${u.title} ${money(u.amount)} (${u.date})`).join(", ")}
           </div>
         )}
@@ -193,6 +196,7 @@ export function ProfitCalculator({
 
 function CentreCard({
   row,
+  season,
   draft,
   saved,
   b,
@@ -202,6 +206,7 @@ function CentreCard({
   onSaved,
 }: {
   row: CentreRow;
+  season: string;
   draft: Draft;
   saved: Saved;
   b: ProfitBreakdown;
@@ -212,24 +217,27 @@ function CentreCard({
 }) {
   const [pending, start] = useTransition();
   const dirty = isDirty(draft, saved);
-  const status = paidStatus(row.centreCost, bookingOf(draft));
+  const status = paidStatus(row.centreCost, row.bookingTotal);
   const suggestion = Math.round(row.avgPerDay * row.daysLeft);
   const days = `${row.daysLeft} ${row.daysLeft === 1 ? "day" : "days"} left`;
 
   const save = () =>
     start(async () => {
       const plan = planOf(draft);
-      const bookingTotal = bookingOf(draft);
-      const res = await savePlans([{ centerId: row.id, plan, bookingTotal }]);
+      const res = await savePlans(season, [{ centerId: row.id, plan }]);
       if (!res.ok) return void toast.error(res.error);
-      onSaved({ plan, bookingTotal, at: res.savedAt[row.id] ?? null });
+      onSaved({ plan, at: res.savedAt[row.id] ?? null });
       toast.success(`Saved ${row.name}`);
     });
 
   // Fully paid only when the payments cover the booking total; with no total entered it isn't confirmed, so not fully paid
   const fullyPaid = !!status?.fullyPaid;
   // Says "booking" so it can't be read as the income being unpaid
-  const statusText = fullyPaid ? "Booking paid" : status ? `Booking not fully paid · ${money(status.left)} left` : "Booking not fully paid";
+  const statusText = fullyPaid
+    ? "Booking paid"
+    : [status ? `Booking not fully paid · ${money(status.left)} left` : "Booking not fully paid", row.paidTo && `paid to ${row.paidTo}`]
+        .filter(Boolean)
+        .join(" · ");
   const statusTone = fullyPaid ? "text-emerald-700" : "text-amber-700";
 
   return (
@@ -275,7 +283,7 @@ function CentreCard({
             />
             <Field
               id={`${row.id}-projected`}
-              label={`Expected sales to Christmas (${days})`}
+              label={`Expected sales to the end of the booking (${days})`}
               value={draft.projectedSales}
               onChange={(v) => onChange("projectedSales", v)}
             />
@@ -354,13 +362,11 @@ function Summary({
   rows,
   breakdowns,
   total,
-  drafts,
   onPick,
 }: {
   rows: CentreRow[];
   breakdowns: Record<string, ProfitBreakdown>;
   total: ProfitBreakdown;
-  drafts: Record<string, Draft>;
   onPick: (id: string) => void;
 }) {
   // Rank by profit in dollars, or by margin (profit as a % of the centre's income)
@@ -380,7 +386,7 @@ function Summary({
   };
   const share = (n: number) => (total.income > 0 ? n / total.income : 0);
 
-  const statuses = rows.map((r) => ({ r, st: paidStatus(r.centreCost, bookingOf(drafts[r.id])) }));
+  const statuses = rows.map((r) => ({ r, st: paidStatus(r.centreCost, r.bookingTotal) }));
   const fully = statuses.filter((x) => x.st?.fullyPaid);
   const notFully = statuses.filter((x) => !x.st?.fullyPaid);
   const notSet = statuses.filter((x) => !x.st);

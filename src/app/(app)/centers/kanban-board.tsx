@@ -20,29 +20,25 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { toast } from "sonner";
-import { StickyNote, User, Calendar, MapPin, Pencil } from "lucide-react";
-import { format } from "date-fns";
+import { StickyNote, User, Calendar, MapPin, Pencil, History } from "lucide-react";
+import { money } from "@/lib/format";
 import { moveCenter } from "./actions";
-import { CenterDialog, type CenterInitial } from "./center-dialog";
+import { CenterDialog, type CenterInitial, type BookingRow } from "./center-dialog";
 
-type Card = {
+export type BoardCard = {
   id: string;
   name: string;
   region: string | null;
   contactName: string | null;
   notes: string | null;
-  bookedFrom: string | null;
-  bookedTo: string | null;
   status: string;
+  // need_to_contact | contacted | booked (in the season picked) | previous (booked in another season)
+  column: string;
+  seasonDates: string | null;
+  previous: { season: string; count: number; dates: string; sales: number } | null;
+  bookings: BookingRow[];
 };
-
-function fmtBookedDates(from: string | null, to: string | null): string | null {
-  if (!from && !to) return null;
-  const f = (s: string) => format(new Date(s), "d MMM yyyy");
-  if (from && to) return `${f(from)} – ${f(to)}`;
-  if (from) return `from ${f(from)}`;
-  return `until ${f(to!)}`;
-}
+type Card = BoardCard;
 
 const COLUMNS = [
   {
@@ -52,15 +48,23 @@ const COLUMNS = [
   },
   { id: "contacted", title: "Contacted", tint: "bg-amber-100 text-amber-800" },
   { id: "booked", title: "Booked", tint: "bg-green-100 text-green-800" },
+  { id: "previous", title: "Previous bookings", tint: "bg-sky-100 text-sky-800" },
 ] as const;
 
 const COLUMN_IDS = COLUMNS.map((c) => c.id) as readonly string[];
+// Column → the status saved when a card is dropped there (Booked comes from adding a booking)
+const STATUS_FOR: Record<string, string | null> = { need_to_contact: "need_to_contact", contacted: "contacted", booked: null, previous: "booked" };
 
-export function KanbanBoard({ initial }: { initial: Card[] }) {
+export function KanbanBoard({ initial, seasonLabel }: { initial: Card[]; seasonLabel: string }) {
   const [cards, setCards] = useState<Card[]>(initial);
   const [prevInitial, setPrevInitial] = useState(initial);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [editingCard, setEditingCard] = useState<Card | null>(null);
+  // By id, so the open dialog shows fresh bookings after a save refreshes the board
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingCard = editingId ? (initial.find((c) => c.id === editingId) ?? null) : null;
+  const setEditingCard = (c: Card | null) => setEditingId(c?.id ?? null);
+  // Opened by dropping a card on Booked: the dialog starts on "Add booking"
+  const [addBooking, setAddBooking] = useState(false);
   const [, startTransition] = useTransition();
 
   // Re-sync from server when the page refreshes after create/edit/delete/move.
@@ -78,7 +82,7 @@ export function KanbanBoard({ initial }: { initial: Card[] }) {
     const map: Record<string, Card[]> = {};
     for (const col of COLUMNS) map[col.id] = [];
     for (const c of cards) {
-      if (map[c.status]) map[c.status].push(c);
+      if (map[c.column]) map[c.column].push(c);
     }
     return map;
   }, [cards]);
@@ -87,7 +91,7 @@ export function KanbanBoard({ initial }: { initial: Card[] }) {
 
   function findColumn(id: string): string | null {
     if (COLUMN_IDS.includes(id)) return id;
-    return cards.find((c) => c.id === id)?.status ?? null;
+    return cards.find((c) => c.id === id)?.column ?? null;
   }
 
   function onDragStart(e: DragStartEvent) {
@@ -110,16 +114,16 @@ export function KanbanBoard({ initial }: { initial: Card[] }) {
 
       const overCard = prev.find((c) => c.id === overIdStr);
       let insertIdx: number;
-      if (overCard && overCard.status === overCol) {
+      if (overCard && overCard.column === overCol) {
         insertIdx = without.findIndex((c) => c.id === overIdStr);
       } else {
-        const destCards = without.filter((c) => c.status === overCol);
+        const destCards = without.filter((c) => c.column === overCol);
         const lastDest = destCards[destCards.length - 1];
         insertIdx = lastDest
           ? without.findIndex((c) => c.id === lastDest.id) + 1
           : without.length;
       }
-      const updated = { ...moving, status: overCol };
+      const updated = { ...moving, column: overCol };
       return [
         ...without.slice(0, insertIdx),
         updated,
@@ -137,31 +141,51 @@ export function KanbanBoard({ initial }: { initial: Card[] }) {
     const activeCol = findColumn(activeIdStr);
     const overCol = findColumn(overIdStr);
     if (!activeCol || !overCol) return;
+    const original = initial.find((c) => c.id === activeIdStr);
+    const fromCol = original?.column ?? activeCol;
+    const undo = () => setCards(initial);
 
-    if (overCol === activeCol && activeIdStr !== overIdStr) {
-      const destCards = cards.filter((c) => c.status === overCol);
-      const oldIdx = destCards.findIndex((c) => c.id === activeIdStr);
-      const newIdx = destCards.findIndex((c) => c.id === overIdStr);
-      if (oldIdx >= 0 && newIdx >= 0 && oldIdx !== newIdx) {
-        const reordered = arrayMove(destCards, oldIdx, newIdx);
-        const others = cards.filter((c) => c.status !== overCol);
-        setCards([...others, ...reordered]);
+    if (overCol === fromCol) {
+      if (activeIdStr !== overIdStr) {
+        const destCards = cards.filter((c) => c.column === overCol);
+        const oldIdx = destCards.findIndex((c) => c.id === activeIdStr);
+        const newIdx = destCards.findIndex((c) => c.id === overIdStr);
+        if (oldIdx >= 0 && newIdx >= 0 && oldIdx !== newIdx) {
+          const reordered = arrayMove(destCards, oldIdx, newIdx);
+          const others = cards.filter((c) => c.column !== overCol);
+          setCards([...others, ...reordered]);
+        }
       }
+      return;
     }
-
-    const finalDest = cards.filter(
-      (c) =>
-        c.status === overCol || (activeCol !== overCol && c.id === activeIdStr),
-    );
-    const finalIndex = finalDest.findIndex((c) => c.id === activeIdStr);
-
+    // Booked in this season: it leaves Booked only by changing its bookings
+    if (fromCol === "booked") {
+      undo();
+      toast.info(`Booked in ${seasonLabel}. Tap the card to change its bookings.`);
+      return;
+    }
+    // Dropped on Booked: add a booking (the card moves once it's saved)
+    if (overCol === "booked") {
+      undo();
+      if (original) {
+        setAddBooking(true);
+        setEditingCard(original);
+      }
+      return;
+    }
+    if (overCol === "previous" && !original?.bookings.length) {
+      undo();
+      toast.info("Previous bookings is for centres booked before.");
+      return;
+    }
+    const toStatus = STATUS_FOR[overCol];
+    if (!toStatus) return undo();
     startTransition(async () => {
-      const res = await moveCenter({
-        id: activeIdStr,
-        toStatus: overCol,
-        toIndex: Math.max(0, finalIndex),
-      });
-      if (!res.ok) toast.error(res.error ?? "Failed to move");
+      const res = await moveCenter({ id: activeIdStr, toStatus, toIndex: 0 });
+      if (!res.ok) {
+        undo();
+        toast.error(res.error ?? "Failed to move");
+      }
     });
   }
 
@@ -172,9 +196,8 @@ export function KanbanBoard({ initial }: { initial: Card[] }) {
         status: editingCard.status,
         region: editingCard.region,
         contactName: editingCard.contactName,
-        bookedFrom: editingCard.bookedFrom,
-        bookedTo: editingCard.bookedTo,
         notes: editingCard.notes,
+        bookings: editingCard.bookings,
       }
     : null;
 
@@ -188,12 +211,12 @@ export function KanbanBoard({ initial }: { initial: Card[] }) {
         onDragOver={onDragOver}
         onDragEnd={onDragEnd}
       >
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {COLUMNS.map((col) => (
             <Column
               key={col.id}
               id={col.id}
-              title={col.title}
+              title={col.id === "booked" ? `Booked · ${seasonLabel}` : col.title}
               tint={col.tint}
               cards={byColumn[col.id]}
               onEdit={setEditingCard}
@@ -204,10 +227,18 @@ export function KanbanBoard({ initial }: { initial: Card[] }) {
           {activeCard ? <CardView card={activeCard} dragging /> : null}
         </DragOverlay>
       </DndContext>
+      {/* Keyed by card so its status and region start from the card opened, not the previous one */}
       <CenterDialog
+        key={editingCard?.id ?? "none"}
         open={!!editingCard}
-        onOpenChange={(v) => !v && setEditingCard(null)}
+        onOpenChange={(v) => {
+          if (!v) {
+            setEditingCard(null);
+            setAddBooking(false);
+          }
+        }}
         initial={dialogInitial}
+        startAddingBooking={addBooking}
       />
     </>
   );
@@ -286,7 +317,8 @@ function SortableCard({ card, onEdit }: { card: Card; onEdit: () => void }) {
 }
 
 function CardView({ card, dragging, onEdit }: { card: Card; dragging?: boolean; onEdit?: () => void }) {
-  const bookedDates = fmtBookedDates(card.bookedFrom, card.bookedTo);
+  const bookedDates = card.column === "booked" ? card.seasonDates : null;
+  const prev = card.column !== "booked" ? card.previous : null;
   return (
     <div
       className={
@@ -323,6 +355,14 @@ function CardView({ card, dragging, onEdit }: { card: Card; dragging?: boolean; 
         {bookedDates && (
           <div className="flex items-center gap-1.5 text-zinc-700 font-medium">
             <Calendar className="h-3 w-3" /> {bookedDates}
+          </div>
+        )}
+        {prev && (
+          <div className="flex items-start gap-1.5 text-sky-800">
+            <History className="h-3 w-3 mt-0.5 shrink-0" />
+            <span>
+              {prev.season} · {prev.count === 1 ? prev.dates : `${prev.count} bookings (${prev.dates})`} · {money(prev.sales)} sales
+            </span>
           </div>
         )}
         {card.notes && (

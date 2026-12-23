@@ -2,7 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { PageHeader, PageBody } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { businessTodayUTC } from "@/lib/format";
-import { addDaysUTC, dayLabel, seasonEnd, seasonStart } from "@/lib/season";
+import { addDaysUTC, dayLabel } from "@/lib/season";
+import { selectedSeason } from "@/lib/season-server";
 import { weeklyWork } from "@/lib/metrics";
 import { PayrollTable, type PayrollPerson, type PayrollWeek } from "./payroll-table";
 
@@ -10,10 +11,11 @@ export const dynamic = "force-dynamic";
 
 export default async function PayrollPage() {
   const today = businessTodayUTC();
-  // Season weeks, Monday to Sunday, oldest first
+  const { season } = await selectedSeason();
+  // The season's weeks, Monday to Sunday, oldest first
   const weekStarts: Date[] = [];
-  for (let mon = seasonStart(); mon <= seasonEnd(); mon = addDaysUTC(mon, 7)) weekStarts.push(mon);
-  const weeks: PayrollWeek[] = weekStarts.map((mon) => {
+  for (let mon = season.from; mon <= season.to; mon = addDaysUTC(mon, 7)) weekStarts.push(mon);
+  const allWeeks: PayrollWeek[] = weekStarts.map((mon) => {
     const sun = addDaysUTC(mon, 6);
     return {
       key: mon.toISOString().slice(0, 10),
@@ -26,7 +28,7 @@ export default async function PayrollPage() {
   const [employees, sales, paid, extras] = await Promise.all([
     prisma.employee.findMany({ orderBy: { fullName: "asc" } }),
     prisma.employeeSale.findMany({
-      where: { dailySale: { date: { gte: seasonStart(), lte: seasonEnd() } } },
+      where: { dailySale: { date: { gte: season.from, lte: season.to } } },
       select: { employeeId: true, amount: true, dailySale: { select: { date: true } } },
     }),
     prisma.weeklyPayroll.findMany({
@@ -34,7 +36,7 @@ export default async function PayrollPage() {
       select: { employeeId: true, weekStartDate: true, totalAmount: true, paidAt: true, paymentMethod: true },
     }),
     prisma.payrollExtra.findMany({
-      where: { weekStart: { gte: seasonStart(), lte: seasonEnd() } },
+      where: { weekStart: { gte: season.from, lte: season.to } },
       orderBy: { createdAt: "asc" },
     }),
   ]);
@@ -59,6 +61,12 @@ export default async function PayrollPage() {
       reason: x.reason,
     });
 
+  // Leave out the season's first weeks while nobody worked yet (Q4 2026 starts in late September)
+  const hasData = (key: string) =>
+    Object.values(work).some((w) => w[key]) || Object.values(extrasBy).some((x) => x?.[key]) || paid.some((p) => p.weekStartDate.toISOString().slice(0, 10) === key);
+  const firstUsed = allWeeks.findIndex((w) => hasData(w.key) || w.current);
+  const weeks = firstUsed > 0 ? allWeeks.slice(firstUsed) : allWeeks;
+
   const people: PayrollPerson[] = employees.map((e) => ({
     id: e.id,
     name: e.fullName,
@@ -79,7 +87,7 @@ export default async function PayrollPage() {
       <PageBody>
         <Card>
           <CardContent className="p-0">
-            <PayrollTable weeks={weeks} people={people} exportFrom={seasonStart().toISOString().slice(0, 10)} exportTo={today.toISOString().slice(0, 10)} />
+            <PayrollTable weeks={weeks} people={people} exportFrom={(weeks[0]?.key ?? season.from.toISOString()).slice(0, 10)} exportTo={(today < season.to ? today : season.to).toISOString().slice(0, 10)} />
           </CardContent>
         </Card>
         <p className="mt-3 text-xs text-zinc-500">

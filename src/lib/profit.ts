@@ -5,7 +5,7 @@ export const STAFF_SHARE = 0.2; // salaries, as a share of sales
 // Sales are GST-inclusive, so the GST inside them is 10/110 = 1/11 (10% on top of the pre-GST price)
 export const GST_SHARE = 1 / 11;
 
-// car = car rental. bookingTotal is for "fully paid" only; the profit uses what was actually paid.
+// car = car rental. A booking's total is for "fully paid" only; the profit uses what was actually paid.
 export type PlanInputs = { projectedSales: number; accommodation: number; car: number; petrol: number; other: number };
 export const EMPTY_PLAN: PlanInputs = { projectedSales: 0, accommodation: 0, car: 0, petrol: 0, other: 0 };
 
@@ -51,24 +51,6 @@ export function sumBreakdowns(list: ProfitBreakdown[]): ProfitBreakdown {
   const keys = ["income", "centreCost", "stock", "staff", "gst", "accommodation", "car", "petrol", "other", "costs", "profit"] as const;
   const total = Object.fromEntries(keys.map((k) => [k, list.reduce((a, b) => a + b[k], 0)])) as Omit<ProfitBreakdown, "margin">;
   return { ...total, margin: total.income > 0 ? total.profit / total.income : null };
-}
-
-// "Centre bookings" expenses don't link to a centre, so match them by name in the title.
-// Extra spellings seen in the data; a centre's own name always matches.
-const BOOKING_ALIASES: Record<string, string[]> = {
-  "Bateau Bay": ["bateu bay"],
-  "Westfield Kotara": ["kotara"],
-};
-
-export function centreForBooking<T extends { name: string }>(title: string, centres: T[]): T | null {
-  const t = title.toLowerCase();
-  let best: { c: T; len: number } | null = null;
-  for (const c of centres) {
-    for (const n of [c.name.toLowerCase(), ...(BOOKING_ALIASES[c.name] ?? [])]) {
-      if (t.includes(n) && (!best || n.length > best.len)) best = { c, len: n.length };
-    }
-  }
-  return best?.c ?? null;
 }
 
 // Booking paid in full? null when the booking total hasn't been entered.

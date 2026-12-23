@@ -17,7 +17,8 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 import { createExpense, updateExpense } from "./actions";
-import { EXPENSE_CATEGORIES, EXPENSE_PAID_BY } from "./categories";
+import { BOOKINGS_CATEGORY, EXPENSE_CATEGORIES, EXPENSE_PAID_BY } from "./categories";
+import { nextSeason, seasonForDate } from "@/lib/season";
 
 export type EditableExpense = {
   id: string;
@@ -27,10 +28,21 @@ export type EditableExpense = {
   paidBy: string;
   datePaid: string; // yyyy-MM-dd
   notes: string | null;
+  bookingId: string | null;
+  coversFrom: string | null; // yyyy-MM-dd
+  coversTo: string | null;
+  countsNextSeason: boolean;
 };
 
-export function ExpenseFormDialog({ expense }: { expense?: EditableExpense }) {
+// A booking a "Centre bookings" payment can be attached to
+export type BookingOption = { id: string; label: string; from: string; to: string };
+
+export function ExpenseFormDialog({ expense, bookings }: { expense?: EditableExpense; bookings: BookingOption[] }) {
   const isEditing = !!expense;
+  const [bookingId, setBookingId] = useState(expense?.bookingId ?? "");
+  const booking = bookings.find((b) => b.id === bookingId);
+  const [coversFrom, setCoversFrom] = useState(expense?.coversFrom ?? booking?.from ?? "");
+  const [coversTo, setCoversTo] = useState(expense?.coversTo ?? booking?.to ?? "");
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState(expense?.title ?? "");
   const [amount, setAmount] = useState(expense ? String(expense.amount) : "");
@@ -38,6 +50,7 @@ export function ExpenseFormDialog({ expense }: { expense?: EditableExpense }) {
   const [paidBy, setPaidBy] = useState(expense?.paidBy ?? "");
   const [datePaid, setDatePaid] = useState(expense?.datePaid ?? format(new Date(), "yyyy-MM-dd"));
   const [notes, setNotes] = useState(expense?.notes ?? "");
+  const [nextQuarter, setNextQuarter] = useState(expense?.countsNextSeason ?? false);
   const [pending, startTransition] = useTransition();
 
   const reset = () => {
@@ -47,6 +60,21 @@ export function ExpenseFormDialog({ expense }: { expense?: EditableExpense }) {
     setPaidBy(expense?.paidBy ?? "");
     setDatePaid(expense?.datePaid ?? format(new Date(), "yyyy-MM-dd"));
     setNotes(expense?.notes ?? "");
+    setNextQuarter(expense?.countsNextSeason ?? false);
+    const b = bookings.find((x) => x.id === expense?.bookingId);
+    setBookingId(expense?.bookingId ?? "");
+    setCoversFrom(expense?.coversFrom ?? b?.from ?? "");
+    setCoversTo(expense?.coversTo ?? b?.to ?? "");
+  };
+  const isBooking = category === BOOKINGS_CATEGORY;
+  // The quarter after the one it's paid in, for the checkbox label
+  const paidDate = /^\d{4}-\d{2}-\d{2}$/.test(datePaid) ? new Date(datePaid) : null;
+  const nextLabel = paidDate ? nextSeason(seasonForDate(paidDate)).label : "the next quarter";
+  const pickBooking = (id: string) => {
+    const b = bookings.find((x) => x.id === id);
+    setBookingId(id);
+    setCoversFrom(b?.from ?? "");
+    setCoversTo(b?.to ?? "");
   };
 
   return (
@@ -82,6 +110,11 @@ export function ExpenseFormDialog({ expense }: { expense?: EditableExpense }) {
                 paidBy,
                 datePaid,
                 notes: notes.trim() || null,
+                bookingId: isBooking ? bookingId || null : null,
+                coversFrom: isBooking ? coversFrom || null : null,
+                coversTo: isBooking ? coversTo || null : null,
+                // Booking payments follow their booking instead
+                countsNextSeason: !isBooking && nextQuarter,
               };
               const res = isEditing ? await updateExpense(expense.id, input) : await createExpense(input);
               if (res.ok) {
@@ -158,6 +191,65 @@ export function ExpenseFormDialog({ expense }: { expense?: EditableExpense }) {
               </Select>
             </div>
           </div>
+
+          {!isBooking && (
+            <label className="flex items-start gap-2 text-sm text-zinc-700">
+              <input
+                type="checkbox"
+                checked={nextQuarter}
+                onChange={(e) => setNextQuarter(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-zinc-300"
+              />
+              <span>
+                Count in next quarter ({nextLabel})
+                <span className="block text-xs text-zinc-500">For something paid ahead, e.g. accommodation for next quarter.</span>
+              </span>
+            </label>
+          )}
+
+          {isBooking && (
+            <div className="space-y-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+              <div className="space-y-2">
+                <Label>Booking</Label>
+                <Select value={bookingId} onValueChange={pickBooking}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Which booking is this for?" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bookings.map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {booking && (
+                <div className="space-y-2">
+                  <Label>Paying for</Label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Input
+                      type="date"
+                      aria-label="Paying for, from"
+                      value={coversFrom}
+                      min={booking.from}
+                      max={booking.to}
+                      onChange={(e) => setCoversFrom(e.target.value)}
+                    />
+                    <Input
+                      type="date"
+                      aria-label="Paying for, to"
+                      value={coversTo}
+                      min={booking.from}
+                      max={booking.to}
+                      onChange={(e) => setCoversTo(e.target.value)}
+                    />
+                  </div>
+                  <p className="text-xs text-zinc-500">The whole booking unless you change it, e.g. one week&apos;s invoice.</p>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="notes">Notes (optional)</Label>

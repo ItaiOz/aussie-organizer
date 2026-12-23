@@ -134,18 +134,18 @@ export function sellerMetrics(sales: SellerSale[], today: Date): Record<string, 
   return out;
 }
 
-// Daily report check. A centre is expected to report on every day from bookedFrom to
-// bookedTo. Today only counts as missing from REPORT_DUE_HOUR (Brisbane); before that
-// it's "waiting". A report with $0 counts as reported. Centres whose booking ended before
-// yesterday are skipped; one that ended yesterday stays a day so its last day is checked.
+// Daily report check. A centre is expected to report on every day of its bookings. Today only
+// counts as missing from REPORT_DUE_HOUR (Brisbane); before that it's "waiting". A report with $0
+// counts as reported. Bookings that ended before yesterday are skipped; one that ended yesterday
+// stays a day so its last day is checked.
 export const REPORT_DUE_HOUR = 18;
 
-export type ReportCentre = { id: string; name: string; bookedFrom: Date | null; bookedTo: Date | null; reported: Set<string> };
+export type ReportCentre = { id: string; name: string; bookings: { from: Date; to: Date }[]; reported: Set<string> };
 
 export type ReportStatus = {
   today: { id: string; name: string; state: "reported" | "waiting" | "missing" }[];
   earlier: { id: string; name: string; dates: string[] }[];
-  // Booked centres whose dates can't be checked (missing or end before start)
+  // Booked centres whose dates can't be checked (end before start)
   unchecked: string[];
   missingCount: number;
 };
@@ -156,19 +156,21 @@ export function reportStatus(centres: ReportCentre[], today: Date, hour: number)
   const out: ReportStatus = { today: [], earlier: [], unchecked: [], missingCount: 0 };
 
   for (const c of centres) {
-    if (!c.bookedFrom || !c.bookedTo || c.bookedTo < c.bookedFrom) {
-      out.unchecked.push(c.name);
-      continue;
-    }
-    if (c.bookedTo < yesterday) continue;
-    if (c.bookedFrom <= today && today <= c.bookedTo) {
+    const recent = c.bookings.filter((b) => b.to >= yesterday);
+    if (recent.some((b) => b.to < b.from)) out.unchecked.push(c.name);
+    const spans = recent.filter((b) => b.to >= b.from);
+    if (!spans.length) continue;
+    if (spans.some((b) => b.from <= today && today <= b.to)) {
       const state = c.reported.has(todayKey) ? "reported" : hour >= REPORT_DUE_HOUR ? "missing" : "waiting";
       out.today.push({ id: c.id, name: c.name, state });
       if (state === "missing") out.missingCount++;
     }
-    const dates: string[] = [];
-    const last = c.bookedTo < yesterday ? c.bookedTo : yesterday;
-    for (let d = c.bookedFrom; d <= last; d = addDaysUTC(d, 1)) if (!c.reported.has(isoDay(d))) dates.push(isoDay(d));
+    const missing = new Set<string>();
+    for (const b of spans) {
+      const last = b.to < yesterday ? b.to : yesterday;
+      for (let d = b.from; d <= last; d = addDaysUTC(d, 1)) if (!c.reported.has(isoDay(d))) missing.add(isoDay(d));
+    }
+    const dates = [...missing].sort();
     if (dates.length) {
       out.earlier.push({ id: c.id, name: c.name, dates: dates.reverse() });
       out.missingCount += dates.length;

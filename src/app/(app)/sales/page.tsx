@@ -2,7 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { PageHeader, PageBody } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { money, businessTodayUTC } from "@/lib/format";
-import { seasonStart, seasonEnd, addDaysUTC, dayLabel } from "@/lib/season";
+import { addDaysUTC, dayLabel, overlapsSeason } from "@/lib/season";
+import { selectedSeason } from "@/lib/season-server";
 import { centerMetrics } from "@/lib/metrics";
 import { Kpi } from "@/components/kpi";
 import { SortableTable, type SortColumn, type SortRow } from "@/components/sortable-table";
@@ -23,9 +24,11 @@ const netOf = (r: { cashAmount: number; cardAmount: number; refundAmount: number
 
 export default async function SalesPage() {
   const today = businessTodayUTC();
-  // The centre table covers the season so far
-  const from = seasonStart();
+  const { season } = await selectedSeason();
+  // The centre table covers the season picked, up to today; Today / Yesterday / This week stay live
+  const from = season.from;
   const to = today;
+  const rangeTo = season.to < today ? season.to : today;
 
   const prevDay = addDaysUTC(to, -1);
   const weekStart = addDaysUTC(to, -((to.getUTCDay() + 6) % 7));
@@ -34,7 +37,7 @@ export default async function SalesPage() {
   // The page also needs the season (summary cards) and last week (vs same days)
   const thisMon = addDaysUTC(today, -((today.getUTCDay() + 6) % 7));
   const lastMon = addDaysUTC(thisMon, -7);
-  const earliest = [from, prev7From, seasonStart(), lastMon].reduce((a, b) => (a < b ? a : b));
+  const earliest = [from, prev7From, lastMon].reduce((a, b) => (a < b ? a : b));
 
   const [employees, centers, sales] = await Promise.all([
     prisma.employee.findMany({
@@ -42,7 +45,8 @@ export default async function SalesPage() {
       orderBy: { fullName: "asc" },
     }),
     prisma.shoppingCenter.findMany({
-      where: { status: "booked" },
+      where: { bookings: { some: {} } },
+      include: { bookings: { select: { from: true, to: true } } },
       orderBy: { name: "asc" },
     }),
     prisma.dailySale.findMany({
@@ -62,17 +66,17 @@ export default async function SalesPage() {
   ]);
   const withExpenses = sales.map((s) => ({ ...s, expenseTotal: s.saleExpenses.reduce((t, x) => t + x.amount, 0) }));
 
-  // ---- Summary cards (season, booked centres)
+  // ---- Summary cards (centres booked in the season picked)
   const performance = centerMetrics(
-    centers.map((c) => ({ id: c.id, name: c.name })),
+    centers.filter((c) => c.bookings.some((b) => overlapsSeason(season, b.from, b.to))).map((c) => ({ id: c.id, name: c.name })),
     withExpenses,
-    seasonStart(),
-    seasonEnd(),
+    season.from,
+    season.to,
     today
   );
   const seasonTotal = performance.reduce((t, c) => t + c.total, 0);
   // Cash vs credit this season (before refunds), same range as "Season to date"
-  const seasonRows = sales.filter((s) => s.date >= seasonStart() && s.date <= seasonEnd() && s.date <= today);
+  const seasonRows = sales.filter((s) => s.date >= season.from && s.date <= season.to && s.date <= today);
   const seasonCash = seasonRows.reduce((t, s) => t + s.cashAmount, 0);
   const seasonCard = seasonRows.reduce((t, s) => t + s.cardAmount, 0);
   const paidTotal = seasonCash + seasonCard;
@@ -89,9 +93,9 @@ export default async function SalesPage() {
     .sort((a, b) => (b.avgPerDay ?? 0) - (a.avgPerDay ?? 0))[0];
 
   // ---- Range: every centre with a report in the range, booked now or not
-  const inRange = withExpenses.filter((s) => s.date >= from && s.date <= to);
+  const inRange = withExpenses.filter((s) => s.date >= from && s.date <= rangeTo);
   const rangeCentres = [...new Map(inRange.map((s) => [s.centerId, s.center.name])).entries()].map(([id, name]) => ({ id, name }));
-  const rangeStats = centerMetrics(rangeCentres, withExpenses, from, to, to);
+  const rangeStats = centerMetrics(rangeCentres, withExpenses, from, rangeTo, rangeTo);
   const sumNet = (rows: typeof sales) => rows.reduce((t, s) => t + netOf(s), 0);
 
   const dayKey = (d: Date) => d.getTime();
@@ -175,10 +179,10 @@ export default async function SalesPage() {
     { key: "avgPerDay", label: "Avg / day", kind: "money", tooltip: "Season total ÷ days with a report" },
     { key: "total", label: "Total", kind: "money", strong: true },
   ];
-  const rangeLabel = `${dayLabel(from)} – ${dayLabel(to)}`;
+  const rangeLabel = `${dayLabel(from)} – ${dayLabel(rangeTo)}`;
 
   // Day by day: every report this season, for any centre that reported (booked now or not)
-  const seasonReports = sales.filter((s) => s.date >= seasonStart() && s.date <= seasonEnd());
+  const seasonReports = sales.filter((s) => s.date >= season.from && s.date <= season.to);
   const dayCentres = [...new Map(seasonReports.map((s) => [s.centerId, s.center.name])).entries()]
     .map(([id, name]) => ({ id, name }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -253,7 +257,7 @@ export default async function SalesPage() {
           <Card className="min-w-0 flex flex-col">
             <CardHeader>
               <CardTitle>Sales by centre (season)</CardTitle>
-              <p className="text-xs text-zinc-500">Net sales (cash + card − refunds) since {dayLabel(seasonStart())}.</p>
+              <p className="text-xs text-zinc-500">Net sales (cash + card − refunds) in {season.label}, since {dayLabel(season.from)}.</p>
             </CardHeader>
             <CardContent className="mt-auto">
               <RankedBarChart
@@ -285,7 +289,7 @@ export default async function SalesPage() {
         <Card className="mb-6">
           <CardHeader>
             <CardTitle>
-              Sales by centre <span className="font-normal text-zinc-500">· season, {rangeLabel}</span>
+              Sales by centre <span className="font-normal text-zinc-500">· {season.label}, {rangeLabel}</span>
             </CardTitle>
             <p className="text-xs text-zinc-500">
               Avg / day and Total cover the season so far. Hover a day&apos;s amount for its report. Click a column header to sort.

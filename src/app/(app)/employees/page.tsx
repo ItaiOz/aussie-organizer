@@ -55,10 +55,7 @@ export default async function EmployeesPage() {
         dailySale: { select: { date: true, center: { select: { name: true } } } },
       },
     }),
-    prisma.shoppingCenter.findMany({
-      where: { status: "booked", bookedFrom: { not: null }, bookedTo: { not: null } },
-      select: { bookedFrom: true, bookedTo: true },
-    }),
+    prisma.booking.findMany({ select: { from: true, to: true } }),
     prisma.attendanceDismissal.findMany({ orderBy: { createdAt: "desc" } }),
   ]);
   const metrics = sellerMetrics(
@@ -80,8 +77,8 @@ export default async function EmployeesPage() {
 
   // Days at least one centre is booked: only these count towards missing entries
   const openDays = new Set<string>();
-  for (const c of bookedCentres)
-    for (let d = c.bookedFrom!; d <= c.bookedTo!; d = addDaysUTC(d, 1)) openDays.add(d.toISOString().slice(0, 10));
+  for (const b of bookedCentres)
+    for (let d = b.from; d <= b.to; d = addDaysUTC(d, 1)) openDays.add(d.toISOString().slice(0, 10));
 
   // Weekly attendance: more than one day without an entry; owners and inactive employees excluded
   const lowWeeks = lowAttendanceWeeks(

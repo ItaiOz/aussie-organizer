@@ -7,7 +7,10 @@ import { money, fmtDate } from "@/lib/format";
 import { format } from "date-fns";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ExpenseFormDialog } from "./expense-form-dialog";
+import { ExpenseFormDialog, type BookingOption } from "./expense-form-dialog";
+import { selectedSeason } from "@/lib/season-server";
+import { countedSeason, dayLabel, expensesFrom, paidSeason } from "@/lib/season";
+import { bookingLabel } from "@/lib/bookings";
 import { DeleteExpenseButton } from "./delete-expense-button";
 import { EXPENSE_CATEGORIES, EXPENSE_PAID_BY } from "./categories";
 import { RankedBarChart } from "@/components/ranked-bar-chart";
@@ -36,6 +39,14 @@ type ExpenseRow = {
   paidBy: string;
   datePaid: Date;
   notes: string | null;
+  bookingId?: string | null;
+  coversFrom?: Date | null;
+  coversTo?: Date | null;
+  countsNextSeason?: boolean;
+  // Paid ahead: shown in the quarter it was paid in (greyed, not in totals: movedTo) and in the next
+  // one, where it counts (paidIn)
+  movedTo?: string;
+  paidIn?: string;
   // Calculated line (end-of-day expenses, paid salaries): read-only here, autoTip says where it comes from
   auto?: boolean;
   autoTip?: string;
@@ -43,11 +54,13 @@ type ExpenseRow = {
 
 function ExpenseTable({
   rows,
+  bookings,
   showCategory,
   toolbar,
   resetKey,
 }: {
   rows: ExpenseRow[];
+  bookings: BookingOption[];
   showCategory: boolean;
   toolbar?: React.ReactNode;
   // Changes when the filter changes: the list goes back to its first 20 rows (the toolbar keeps its state)
@@ -82,12 +95,24 @@ function ExpenseTable({
               </TableRow>
           }
           rows={rows.map((e) => (
-              <TableRow key={e.id}>
-                <TableCell className="text-zinc-600 whitespace-nowrap">{fmtDate(e.datePaid)}</TableCell>
-                <TableCell className="font-medium">{e.title}</TableCell>
-                {showCategory && <TableCell className="text-zinc-600">{e.category}</TableCell>}
-                <TableCell className="text-zinc-600">{e.paidBy}</TableCell>
-                <TableCell className="text-right font-semibold">{money(e.amount)}</TableCell>
+              <TableRow key={e.id} className={e.movedTo ? "text-zinc-400" : undefined}>
+                <TableCell className={e.movedTo ? "whitespace-nowrap" : "text-zinc-600 whitespace-nowrap"}>{fmtDate(e.datePaid)}</TableCell>
+                <TableCell className="font-medium">
+                  {e.title}
+                  {e.movedTo && <div className="text-xs font-normal text-zinc-500">Counted in {e.movedTo}, not in this quarter&apos;s totals</div>}
+                  {e.paidIn && <div className="text-xs font-normal text-zinc-500">Paid in {e.paidIn} · counted here</div>}
+                  {e.bookingId && (
+                    <div className="text-xs font-normal text-zinc-500">
+                      {bookings.find((b) => b.id === e.bookingId)?.label ?? "Booking"}
+                      {e.coversFrom && e.coversTo ? ` · pays ${dayLabel(e.coversFrom)} – ${dayLabel(e.coversTo)}` : " · whole booking"}
+                    </div>
+                  )}
+                </TableCell>
+                {showCategory && <TableCell className={e.movedTo ? undefined : "text-zinc-600"}>{e.category}</TableCell>}
+                <TableCell className={e.movedTo ? undefined : "text-zinc-600"}>{e.paidBy}</TableCell>
+                <TableCell className={e.movedTo ? "text-right" : "text-right font-semibold"}>
+                  {e.movedTo ? `(${money(e.amount)})` : money(e.amount)}
+                </TableCell>
                 <TableCell className="text-zinc-500 text-sm">{e.notes ?? "—"}</TableCell>
                 <TableCell className="whitespace-nowrap">
                   {e.auto ? (
@@ -105,7 +130,12 @@ function ExpenseTable({
                           paidBy: e.paidBy,
                           datePaid: format(e.datePaid, "yyyy-MM-dd"),
                           notes: e.notes,
+                          bookingId: e.bookingId ?? null,
+                          coversFrom: e.coversFrom ? e.coversFrom.toISOString().slice(0, 10) : null,
+                          coversTo: e.coversTo ? e.coversTo.toISOString().slice(0, 10) : null,
+                          countsNextSeason: !!e.countsNextSeason,
                         }}
+                        bookings={bookings}
                       />
                       <DeleteExpenseButton id={e.id} title={e.title} />
                     </>
@@ -125,19 +155,43 @@ export default async function ExpensesPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const params = await searchParams;
-  const [manualExpenses, salesAgg, endOfDay, salaries] = await Promise.all([
+  const { season } = await selectedSeason();
+  // The season picked: by date paid, or the next quarter when "Count in next quarter" is ticked
+  // (the first season also takes everything paid before it)
+  const seasonFrom = expensesFrom(season);
+  const [manualExpenses, salesAgg, endOfDay, salaries, allBookings] = await Promise.all([
     prisma.expense.findMany({
       orderBy: [{ datePaid: "desc" }, { createdAt: "desc" }],
     }),
-    prisma.dailySale.aggregate({ _sum: { cashAmount: true, cardAmount: true } }),
+    prisma.dailySale.aggregate({
+      where: { date: { gte: seasonFrom, lte: season.to } },
+      _sum: { cashAmount: true, cardAmount: true },
+    }),
     endOfDayExpenseLines(),
     salaryExpenseLines(),
+    prisma.booking.findMany({ include: { center: { select: { name: true } } }, orderBy: [{ from: "desc" }] }),
   ]);
-  // Expenses entered here, the weekly end-of-day lines from daily reports, and salaries marked paid; newest first
-  const expenses: ExpenseRow[] = [...manualExpenses, ...endOfDay, ...salaries].sort(
-    (a, b) => b.datePaid.getTime() - a.datePaid.getTime()
-  );
-  // Gross income = all sales before refunds (cash + credit), all time
+  const bookings: BookingOption[] = allBookings.map((b) => ({
+    id: b.id,
+    label: `${b.center.name} · ${bookingLabel(b)} ${b.to.getUTCFullYear()}`,
+    from: b.from.toISOString().slice(0, 10),
+    to: b.to.toISOString().slice(0, 10),
+  }));
+  // Expenses entered here, the weekly end-of-day lines from daily reports, and salaries marked paid; newest first.
+  // `expenses` are the ones counted in this season (all totals); the list also shows the ones paid in
+  // this season but counted in the next (greyed).
+  const all: ExpenseRow[] = [...manualExpenses, ...endOfDay, ...salaries];
+  const expenses: ExpenseRow[] = all
+    .filter((e) => countedSeason(e.datePaid, e.countsNextSeason).key === season.key)
+    .map((e) => {
+      const paid = paidSeason(e.datePaid);
+      return paid.key === season.key ? e : { ...e, paidIn: paid.label };
+    })
+    .sort((a, b) => b.datePaid.getTime() - a.datePaid.getTime());
+  const movedOut: ExpenseRow[] = all
+    .filter((e) => paidSeason(e.datePaid).key === season.key && countedSeason(e.datePaid, e.countsNextSeason).key !== season.key)
+    .map((e) => ({ ...e, movedTo: countedSeason(e.datePaid, e.countsNextSeason).label }));
+  // Gross income = the season's sales before refunds (cash + credit)
   const grossIncome = (salesAgg._sum.cashAmount ?? 0) + (salesAgg._sum.cardAmount ?? 0);
 
   // Include any categories present in data but no longer in the fixed list
@@ -170,7 +224,7 @@ export default async function ExpensesPage({
   const paidByFilter = pick(params.paidBy, payers);
   const categoryFilter = pick(params.category, categories);
   const filtered = paidByFilter.length > 0 || categoryFilter.length > 0;
-  const shown = expenses.filter(
+  const shown = [...expenses, ...movedOut].sort((a, b) => b.datePaid.getTime() - a.datePaid.getTime()).filter(
     (e) =>
       (!paidByFilter.length || paidByFilter.includes(e.paidBy)) &&
       (!categoryFilter.length || categoryFilter.includes(e.category))
@@ -212,7 +266,7 @@ export default async function ExpensesPage({
                 <Download className="h-4 w-4" /> {filtered ? "Export filtered to Excel" : "Export to Excel"}
               </a>
             </Button>
-            <ExpenseFormDialog />
+            <ExpenseFormDialog bookings={bookings} />
           </div>
         }
       />
@@ -220,7 +274,7 @@ export default async function ExpensesPage({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
           <Card className="min-w-0 flex flex-col">
             <CardHeader>
-              <CardTitle>Expenses by category (all time)</CardTitle>
+              <CardTitle>Expenses by category ({season.label})</CardTitle>
               <p className="text-xs text-zinc-500">Total spent: {money(grand.allTime)}.</p>
             </CardHeader>
             <CardContent className="mt-auto">
@@ -228,7 +282,7 @@ export default async function ExpensesPage({
                 vertical
                 kind="money"
                 color="blue"
-                label="All time"
+                label={season.label}
                 data={totals.map((t) => ({ name: t.cat, value: t.allTime }))}
               />
             </CardContent>
@@ -237,7 +291,7 @@ export default async function ExpensesPage({
             <CardHeader>
               <CardTitle>Each category as % of gross income</CardTitle>
               <p className="text-xs text-zinc-500">
-                Gross income (all sales before refunds): {money(grossIncome)}. Over 100% means that category alone cost
+                Gross income ({season.label} sales before refunds): {money(grossIncome)}. Over 100% means that category alone cost
                 more than everything sold so far.
               </p>
             </CardHeader>
@@ -259,7 +313,7 @@ export default async function ExpensesPage({
 
         <Card className="mb-6">
           <CardHeader className="pb-3">
-            <CardTitle>Who paid (all time)</CardTitle>
+            <CardTitle>Who paid ({season.label})</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 lg:grid-cols-5">
@@ -294,6 +348,7 @@ export default async function ExpensesPage({
         <ExpenseTable
           resetKey={`${paidByFilter.join(",")}|${categoryFilter.join(",")}`}
           rows={shown}
+          bookings={bookings}
           showCategory={categoryFilter.length !== 1}
           toolbar={
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -306,9 +361,9 @@ export default async function ExpensesPage({
               />
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <p className="text-sm text-zinc-600">
-                  <span className="font-semibold text-zinc-900">{shown.length}</span> expense
-                  {shown.length === 1 ? "" : "s"} ·{" "}
-                  <span className="font-semibold text-zinc-900">{money(shown.reduce((t, e) => t + e.amount, 0))}</span>
+                  <span className="font-semibold text-zinc-900">{shown.filter((e) => !e.movedTo).length}</span> expense
+                  {shown.filter((e) => !e.movedTo).length === 1 ? "" : "s"} ·{" "}
+                  <span className="font-semibold text-zinc-900">{money(shown.reduce((t, e) => t + (e.movedTo ? 0 : e.amount), 0))}</span>
                   {filtered && (
                     <>
                       {" "}

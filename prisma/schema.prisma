@@ -26,18 +26,22 @@ model User {
 // ---------- Core business ----------
 
 model ShoppingCenter {
-  id          String      @id @default(cuid())
+  id          String       @id @default(cuid())
   name        String
-  status      String      @default("need_to_contact") // need_to_contact | contacted | booked
+  // Pipeline: need_to_contact | contacted | booked. "booked" = has bookings; whether it's booked in a season
+  // comes from its Booking rows.
+  status      String       @default("need_to_contact")
   region      String?
   contactName String?
+  // Old single booking, copied into Booking (Dec 2026). Not read any more.
   bookedFrom  DateTime?
   bookedTo    DateTime?
   notes       String?
   sales       DailySale[]
-  profitPlan  ProfitPlan?
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  bookings    Booking[]
+  profitPlans ProfitPlan[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
 }
 
 model Employee {
@@ -125,18 +129,43 @@ model WeeklyPayroll {
 }
 
 model Expense {
-  id        String   @id @default(cuid())
-  title     String
-  amount    Float    @default(0) // AUD
-  category  String
-  paidBy    String   @default("Account") // Eitan | Moshe | Moshe and Eitan | Account
-  datePaid  DateTime
-  notes     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id               String    @id @default(cuid())
+  title            String
+  amount           Float     @default(0) // AUD
+  category         String
+  paidBy           String    @default("Account") // Eitan | Moshe | Moshe and Eitan | Account
+  datePaid         DateTime
+  notes            String?
+  // "Centre bookings" payments: which booking, and which days this payment covers (empty = the whole booking)
+  bookingId        String?
+  booking          Booking?  @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  coversFrom       DateTime?
+  coversTo         DateTime?
+  // Paid ahead: counts in the quarter after the one it was paid in (e.g. Q4 accommodation paid in late Q3)
+  countsNextSeason Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   @@index([datePaid])
   @@index([category])
+  @@index([bookingId])
+}
+
+// One stay at a centre (first to last day, calendar dates). A centre can be booked several times,
+// in the same season or across seasons.
+model Booking {
+  id        String         @id @default(cuid())
+  centerId  String
+  center    ShoppingCenter @relation(fields: [centerId], references: [id], onDelete: Cascade)
+  from      DateTime
+  to        DateTime
+  total     Float? // contract total; compared with the linked payments for "fully paid"
+  payments  Expense[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([centerId])
+  @@index([from, to])
 }
 
 model AttendanceDismissal {
@@ -164,19 +193,22 @@ model PayrollExtra {
   @@index([employeeId, weekStart])
 }
 
-// What-if inputs for the Profit calculator, one row per centre. Everything else on that page
+// What-if inputs for the Profit calculator, one row per centre per season. Everything else on that page
 // (sales so far, booking payments, stock/staff/GST shares) is worked out from existing data.
 model ProfitPlan {
   id             String         @id @default(cuid())
-  centerId       String         @unique
+  centerId       String
   center         ShoppingCenter @relation(fields: [centerId], references: [id], onDelete: Cascade)
-  projectedSales Float          @default(0) // extra sales expected from tomorrow to Christmas
+  season         String         @default("2026-Q4") // season key, see src/lib/season.ts
+  projectedSales Float          @default(0) // extra sales expected from tomorrow to the end of its bookings
   accommodation  Float          @default(0)
   car            Float          @default(0)
   petrol         Float          @default(0)
   other          Float          @default(0)
-  // What the booking costs in total (from the contract); compared with "Centre bookings" payments to show fully paid or not
+  // Old booking total, copied into Booking.total (Dec 2026). Not read any more.
   bookingTotal   Float?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
+
+  @@unique([centerId, season])
 }

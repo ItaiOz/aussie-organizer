@@ -2,7 +2,8 @@ import ExcelJS from "exceljs";
 import { auth } from "../../../../../auth";
 import { prisma } from "@/lib/prisma";
 import { businessTodayUTC, dateOnlyUTC } from "@/lib/format";
-import { addDaysUTC, dayLabel, seasonStart } from "@/lib/season";
+import { addDaysUTC, dayLabel } from "@/lib/season";
+import { selectedSeason } from "@/lib/season-server";
 import { ACCOMMODATION_FULL_NIGHTS, accommodationFor, accommodationNights, dayPay as ruleDayPay } from "@/lib/metrics";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,7 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const employeeId = url.searchParams.get("employee") ?? "";
-  const from = dateOnlyUTC(url.searchParams.get("from") || iso(seasonStart()));
+  const from = dateOnlyUTC(url.searchParams.get("from") || iso((await selectedSeason()).season.from));
   const to = dateOnlyUTC(url.searchParams.get("to") || iso(businessTodayUTC()));
   if (isNaN(from.getTime()) || isNaN(to.getTime()) || from > to) return new Response("Invalid date range", { status: 400 });
 

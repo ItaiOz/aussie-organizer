@@ -2,7 +2,9 @@ import { prisma } from "@/lib/prisma";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader, PageBody } from "@/components/page-header";
 import { money, businessTodayUTC, businessHour, businessDateUTC } from "@/lib/format";
-import { seasonStart, seasonEnd, addDaysUTC, weekdayLabel, DAY_MS } from "@/lib/season";
+import { addDaysUTC, weekdayLabel, seasonRangeLabel, overlapsSeason, DAY_MS } from "@/lib/season";
+import { selectedSeason } from "@/lib/season-server";
+import { coversDay } from "@/lib/bookings";
 import { SalesChart } from "./sales-chart";
 import { Kpi } from "@/components/kpi";
 import { SortableTable, type SortColumn, type SortRow } from "@/components/sortable-table";
@@ -38,17 +40,18 @@ const MIN_DAYS_FOR_AVG = 3;
 export default async function DashboardPage() {
   // Calendar days in Brisbane time, matching how sale dates are stored.
   const bizToday = businessTodayUTC();
-  // Days until Christmas in Brisbane; after the 25th, count to next year's
-  let christmas = new Date(Date.UTC(bizToday.getUTCFullYear(), 11, 25));
-  if (christmas < bizToday) christmas = new Date(Date.UTC(bizToday.getUTCFullYear() + 1, 11, 25));
-  const daysToChristmas = Math.round((christmas.getTime() - bizToday.getTime()) / DAY_MS);
+  const { season, isCurrent } = await selectedSeason();
+  // Christmas countdown only in the current Q4, up to Christmas Day
+  const christmas = new Date(Date.UTC(season.to.getUTCFullYear(), 11, 25));
+  const daysToChristmas =
+    isCurrent && season.quarter === 4 && bizToday <= christmas ? Math.round((christmas.getTime() - bizToday.getTime()) / DAY_MS) : null;
   const bizYesterday = addDaysUTC(bizToday, -1);
   const bizWeekStart = addDaysUTC(bizToday, -((bizToday.getUTCDay() + 6) % 7));
   const bizWeekEnd = addDaysUTC(bizWeekStart, 6);
   // Last week up to the same weekday as today
   const lastWeekStart = addDaysUTC(bizWeekStart, -7);
   const lastWeekSameDay = addDaysUTC(bizToday, -7);
-  const seasonTo = seasonEnd() < bizToday ? seasonEnd() : bizToday;
+  const seasonTo = season.to < bizToday ? season.to : bizToday;
   const last30 = addDaysUTC(bizToday, -29); // 30 days including today
 
   const [compareSales, allSales30, centers, seasonSales, weekSellerSales, salesToDate, expensesToDate, bookedCentres, todayReports, reportExpenses, paidSalaries] = await Promise.all([
@@ -61,9 +64,9 @@ export default async function DashboardPage() {
       select: { date: true, cashAmount: true, cardAmount: true, refundAmount: true, centerId: true },
       orderBy: { date: "asc" },
     }),
-    prisma.shoppingCenter.findMany({ where: { status: "booked" } }),
+    prisma.shoppingCenter.findMany({ select: { id: true, name: true, bookings: { select: { from: true, to: true } } } }),
     prisma.dailySale.findMany({
-      where: { date: { gte: seasonStart(), lte: seasonTo } },
+      where: { date: { gte: season.from, lte: seasonTo } },
       select: { date: true, cashAmount: true, cardAmount: true, refundAmount: true, center: { select: { name: true } } },
     }),
     prisma.employeeSale.findMany({
@@ -78,13 +81,14 @@ export default async function DashboardPage() {
         cashAmount: true,
         cardAmount: true,
         refundAmount: true,
-        center: { select: { name: true, bookedFrom: true, bookedTo: true } },
+        center: { select: { name: true } },
       },
     }),
     prisma.expense.findMany({ where: { datePaid: { lte: bizToday } }, select: { datePaid: true, amount: true } }),
+    // Centres with a booking that runs to yesterday or later: their reports are checked
     prisma.shoppingCenter.findMany({
-      where: { status: "booked" },
-      select: { id: true, name: true, bookedFrom: true, bookedTo: true, sales: { select: { date: true } } },
+      where: { bookings: { some: { to: { gte: bizYesterday } } } },
+      select: { id: true, name: true, bookings: { select: { from: true, to: true } }, sales: { select: { date: true } } },
     }),
     // Today's and yesterday's reports with full details, for those columns' tooltips
     prisma.dailySale.findMany({
@@ -119,15 +123,14 @@ export default async function DashboardPage() {
     bookedCentres.map((c) => ({
       id: c.id,
       name: c.name,
-      bookedFrom: c.bookedFrom,
-      bookedTo: c.bookedTo,
+      bookings: c.bookings,
       reported: new Set(c.sales.map((s) => s.date.toISOString().slice(0, 10))),
     })),
     bizToday,
     hourNow
   );
 
-  // Break-even: running totals across the season. Expenses paid before the season
+  // Break-even: running totals across the season picked. Expenses paid before the season
   // (mostly stock) are the starting point; days after today are left empty.
   const isoDay = (d: Date) => d.toISOString().slice(0, 10);
   const salesByDay = new Map<string, number>();
@@ -144,10 +147,10 @@ export default async function DashboardPage() {
   }
   let cumSales = 0;
   let cumExpenses = 0;
-  for (const [d, v] of salesByDay) if (d < isoDay(seasonStart())) cumSales += v;
-  for (const [d, v] of expensesByDay) if (d < isoDay(seasonStart())) cumExpenses += v;
+  for (const [d, v] of salesByDay) if (d < isoDay(season.from)) cumSales += v;
+  for (const [d, v] of expensesByDay) if (d < isoDay(season.from)) cumExpenses += v;
   const breakEven: BreakEvenPoint[] = [];
-  for (let d = seasonStart(); d <= seasonEnd(); d = addDaysUTC(d, 1)) {
+  for (let d = season.from; d <= season.to; d = addDaysUTC(d, 1)) {
     const key = isoDay(d);
     if (d > bizToday) {
       breakEven.push({ date: key, sales: null, expenses: null });
@@ -158,19 +161,26 @@ export default async function DashboardPage() {
     breakEven.push({ date: key, sales: cumSales, expenses: cumExpenses });
   }
 
-  // Centre status table: centres booked today (today within booked from–to) that have sales this season
+  // Centre status table: centres booked today that have sales in the season picked
   const sumNetOf = (rows: typeof salesToDate) => rows.reduce((t, s) => t + s.cashAmount + s.cardAmount - s.refundAmount, 0);
   const centreInfo = new Map(salesToDate.map((s) => [s.centerId, s.center]));
+  // The booking each centre is in today (its end shows in "Booking ends")
+  const bookingToday = new Map(
+    centers.flatMap((c) => {
+      const b = c.bookings.find((b) => coversDay(b, bizToday));
+      return b ? [[c.id, b] as const] : [];
+    })
+  );
   const centreStats = centerMetrics(
     [...centreInfo.entries()].map(([id, c]) => ({ id, name: c.name })),
     salesToDate.map((s) => ({ ...s, expenseTotal: 0 })),
-    seasonStart(),
-    seasonEnd(),
+    season.from,
+    season.to,
     bizToday
-  ).filter((m) => {
-    const c = centreInfo.get(m.id);
-    return m.days > 0 && !!c?.bookedFrom && !!c.bookedTo && c.bookedFrom <= bizToday && bizToday <= c.bookedTo;
-  });
+  ).filter((m) => m.days > 0 && bookingToday.has(m.id));
+  const bookedInSeason = centers.filter((c) => c.bookings.some((b) => overlapsSeason(season, b.from, b.to))).length;
+  // In the current season, the line counts centres open today (a booking covers today), not every centre booked in it
+  const openToday = centers.filter((c) => c.bookings.some((b) => coversDay(b, bizToday))).length;
 
   // Tooltips on each centre's Today and Yesterday amounts: the same report details as the Sales by day grid
   const todayKey = bizToday.toISOString().slice(0, 10);
@@ -208,9 +218,9 @@ export default async function DashboardPage() {
   const prev7From = addDaysUTC(bizToday, -13);
   const centreRows: SortRow[] = centreStats.map((m) => {
     const own = salesToDate.filter((s) => s.centerId === m.id);
-    const end = centreInfo.get(m.id)?.bookedTo ?? null;
+    const end = bookingToday.get(m.id)?.to ?? null;
     const left = daysLeft(end);
-    const prev7 = sumNetOf(own.filter((s) => s.date >= prev7From && s.date < last7From && s.date >= seasonStart()));
+    const prev7 = sumNetOf(own.filter((s) => s.date >= prev7From && s.date < last7From && s.date >= season.from));
     // "—" means no report; a report with no sales shows $0.00
     const todayRows = own.filter((s) => s.date.getTime() === bizToday.getTime());
     const yesterdayRows = own.filter((s) => s.date.getTime() === bizYesterday.getTime());
@@ -328,12 +338,25 @@ export default async function DashboardPage() {
     <>
       <PageHeader title="Dashboard" description="Today, this week, last 30 days" />
       <PageBody>
-        <div className="mb-6 text-center text-2xl font-bold text-red-700 sm:text-3xl">
-          🎄{" "}
-          {daysToChristmas === 0
-            ? "Merry Christmas!"
-            : `${daysToChristmas} day${daysToChristmas === 1 ? "" : "s"} until Christmas`}
-        </div>
+        {daysToChristmas !== null ? (
+          <div className="mb-6 text-center text-2xl font-bold text-red-700 sm:text-3xl">
+            🎄{" "}
+            {daysToChristmas === 0
+              ? "Merry Christmas!"
+              : `${daysToChristmas} day${daysToChristmas === 1 ? "" : "s"} until Christmas`}
+          </div>
+        ) : (
+          <div className="mb-6 text-center text-lg font-semibold text-zinc-700 sm:text-xl">
+            {season.label} ·{" "}
+            {isCurrent
+              ? `week ${Math.floor((bizToday.getTime() - season.from.getTime()) / (7 * DAY_MS)) + 1} of ${season.weeks}`
+              : seasonRangeLabel(season)}{" "}
+            ·{" "}
+            {isCurrent
+              ? `${openToday} centre${openToday === 1 ? "" : "s"} open today`
+              : `${bookedInSeason} centre${bookedInSeason === 1 ? "" : "s"} booked`}
+          </div>
+        )}
 
         <DailyReports status={reports} afterDue={hourNow >= REPORT_DUE_HOUR} />
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
@@ -364,7 +387,7 @@ export default async function DashboardPage() {
           />
         </div>
 
-        <h2 className="text-sm font-semibold text-zinc-700 mb-3">This season</h2>
+        <h2 className="text-sm font-semibold text-zinc-700 mb-3">{season.label}</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <Kpi
             label="Best center so far"
@@ -413,7 +436,7 @@ export default async function DashboardPage() {
               Centres right now
             </CardTitle>
             <p className="text-xs text-zinc-500">
-              Centres booked today. Hover or tap today&apos;s or yesterday&apos;s amount for its details. Avg / day is the season total ÷ days traded. Click a column header to
+              Centres booked today. Hover or tap today&apos;s or yesterday&apos;s amount for its details. Avg / day and Season total cover {season.label}. Click a column header to
               sort.
             </p>
           </CardHeader>
