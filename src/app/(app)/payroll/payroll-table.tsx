@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Banknote, Check, Circle, CircleAlert, CircleCheck, Download, House, Landmark, Pencil, Plus, X } from "lucide-react";
+import { Banknote, Check, Circle, CircleAlert, CircleCheck, Coins, Download, House, Landmark, Pencil, Plus, X } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/tip";
@@ -31,9 +31,18 @@ export type PayrollPerson = {
   commissionPct: number | null;
   accommodation: number | null;
   work: Record<string, WeekWork>;
-  paid: Record<string, { amount: number; paidAt: string; method: PayMethod }>;
+  // cash: the part paid in cash (all of it for "cash", none for "account", part for "split")
+  paid: Record<string, PaidWeek>;
   extras: Record<string, PayrollExtra[]>;
 };
+
+export type PaidWeek = { amount: number; paidAt: string; method: PayMethod; cash: number };
+
+// How a paid week was paid, in words
+function paidHow(p: PaidWeek) {
+  if (p.method === "split") return `${moneyCents(p.cash)} in cash + ${moneyCents(p.amount - p.cash)} from the account`;
+  return p.method === "cash" ? "in cash" : "from the account";
+}
 
 const fmtDay = (iso: string) =>
   new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -70,10 +79,13 @@ function PaidButton({
   week: string;
   weekLabel: string;
   pay: number | null;
-  paid?: { amount: number; paidAt: string; method: PayMethod };
+  paid?: PaidWeek;
 }) {
   const [pending, start] = useTransition();
   const [asking, setAsking] = useState(false);
+  // Split: the cash part typed in; the account part is the rest, so the two always add up to the pay
+  const [splitting, setSplitting] = useState(false);
+  const [cashText, setCashText] = useState("");
   if (!paid && (pay === null || pay <= 0))
     return pay !== null && pay < 0 ? (
       <Tip content="Pay is below $0, so there is nothing to pay this week.">
@@ -83,17 +95,25 @@ function PaidButton({
       <span className="inline-block w-4" />
     );
   const changed = paid && pay !== null && Math.abs(paid.amount - pay) > 0.005;
-  const save = (next: boolean, method?: PayMethod) =>
+  const total = Math.round((pay ?? 0) * 100) / 100;
+  const cashValue = cashText.trim() === "" ? NaN : Math.round(Number(cashText) * 100) / 100;
+  const splitOk = Number.isFinite(cashValue) && cashValue > 0 && cashValue < total;
+  const close = () => {
+    setAsking(false);
+    setSplitting(false);
+    setCashText("");
+  };
+  const save = (next: boolean, method?: PayMethod, cash?: number) =>
     start(async () => {
-      const res = await setPaid(personId, week, next, method);
+      const res = await setPaid(personId, week, next, method, cash);
       if (!res.ok) toast.error(res.error);
       else {
-        setAsking(false);
-        toast.success(
-          next
-            ? `Marked as paid (${method === "cash" ? "cash" : "account"}) · added to Expenses (Salaries)`
-            : "Marked as not paid · removed from Expenses"
-        );
+        close();
+        const how =
+          method === "split" && cash !== undefined
+            ? `split: ${moneyCents(cash)} cash + ${moneyCents(total - cash)} account`
+            : method === "cash" ? "cash" : "account";
+        toast.success(next ? `Marked as paid (${how}) · added to Expenses (Salaries)` : "Marked as not paid · removed from Expenses");
       }
     });
   // Unmarking is one click; marking asks how it was paid
@@ -103,6 +123,8 @@ function PaidButton({
       <CircleAlert className="h-4 w-4 text-amber-600" />
     ) : paid.method === "cash" ? (
       <Banknote className="h-4 w-4 text-emerald-600" />
+    ) : paid.method === "split" ? (
+      <Coins className="h-4 w-4 text-emerald-600" />
     ) : (
       <CircleCheck className="h-4 w-4 text-emerald-600" />
     )
@@ -124,7 +146,7 @@ function PaidButton({
     return (
       <>
         {button}
-        <Dialog open={asking} onOpenChange={(open) => !open && !pending && setAsking(false)}>
+        <Dialog open={asking} onOpenChange={(open) => !open && !pending && close()}>
           <DialogContent className="sm:max-w-sm">
             <DialogHeader>
               <DialogTitle>Mark as paid</DialogTitle>
@@ -133,7 +155,7 @@ function PaidButton({
               </DialogDescription>
             </DialogHeader>
             <p className="text-sm text-zinc-600">How was it paid?</p>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <Button variant="outline" className="h-16 flex-col gap-1" disabled={pending} onClick={() => save(true, "account")}>
                 <Landmark className="h-5 w-5" />
                 Account
@@ -142,18 +164,64 @@ function PaidButton({
                 <Banknote className="h-5 w-5" />
                 Cash
               </Button>
+              <Button
+                variant="outline"
+                className={cn("h-16 flex-col gap-1", splitting && "border-zinc-900 bg-zinc-50")}
+                disabled={pending}
+                aria-pressed={splitting}
+                onClick={() => setSplitting((v) => !v)}
+              >
+                <Coins className="h-5 w-5" />
+                Split
+              </Button>
             </div>
+            {splitting && (
+              <form
+                className="space-y-3 rounded-md border border-zinc-200 p-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (splitOk) save(true, "split", cashValue);
+                }}
+              >
+                <label className="block space-y-1 text-sm">
+                  <span className="font-medium text-zinc-700">Cash part</span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    min="0.01"
+                    autoFocus
+                    value={cashText}
+                    onChange={(e) => setCashText(e.target.value)}
+                    placeholder="0"
+                    className="h-10 w-full rounded-md border border-zinc-300 px-3 text-base tabular-nums focus:outline-none focus:ring-2 focus:ring-zinc-400"
+                  />
+                </label>
+                <p className="text-sm text-zinc-600">
+                  From the account:{" "}
+                  <span className="font-semibold tabular-nums text-zinc-900">
+                    {splitOk ? moneyCents(total - cashValue) : "–"}
+                  </span>
+                </p>
+                {cashText.trim() !== "" && !splitOk && (
+                  <p className="text-sm text-rose-600">Enter more than $0 and less than {moneyCents(total)}.</p>
+                )}
+                <Button type="submit" className="w-full" disabled={pending || !splitOk}>
+                  Save split
+                </Button>
+              </form>
+            )}
           </DialogContent>
         </Dialog>
       </>
     );
-  const how = paid.method === "cash" ? "in cash" : "from the account";
+  const how = paidHow(paid);
   return (
     <Tip
       content={
         changed
           ? `Paid ${moneyCents(paid.amount)} ${how} on ${fmtDay(paid.paidAt)}, but the pay is now ${moneyCents(pay ?? 0)}. Click to unmark, then mark again to save the new amount.`
-          : `Paid ${money(paid.amount)} ${how} on ${fmtDay(paid.paidAt)}. Click to mark as not paid.`
+          : `Paid ${paid.method === "split" ? moneyCents(paid.amount) : money(paid.amount)} ${paid.method === "split" ? `on ${fmtDay(paid.paidAt)}: ${how}` : `${how} on ${fmtDay(paid.paidAt)}`}. Click to mark as not paid.`
       }
     >
       {button}

@@ -44,7 +44,7 @@ export async function GET(req: Request) {
     }),
     prisma.weeklyPayroll.findMany({
       where: { employeeId, status: "paid", weekStartDate: { gte: firstMonday, lte: lastSunday } },
-      select: { weekStartDate: true, totalAmount: true, paidAt: true },
+      select: { weekStartDate: true, totalAmount: true, paidAt: true, paymentMethod: true, cashAmount: true },
     }),
   ]);
 
@@ -72,7 +72,7 @@ export async function GET(req: Request) {
     days: { date: Date; sales: number; centres: string; kind: string; pay: number | null }[];
     extras: { reason: string; amount: number }[];
     accommodation: number;
-    paid?: { amount: number; paidAt: Date | null };
+    paid?: { amount: number; paidAt: Date | null; how: string };
   };
   const weeks: Week[] = [];
   for (let mon = firstMonday; mon <= to; mon = addDaysUTC(mon, 7)) {
@@ -99,7 +99,14 @@ export async function GET(req: Request) {
       days: wd,
       extras: wx,
       accommodation: accommodationFor(wd.length, accom),
-      paid: p && { amount: p.totalAmount, paidAt: p.paidAt },
+      paid: p && {
+        amount: p.totalAmount,
+        paidAt: p.paidAt,
+        how:
+          p.paymentMethod === "split"
+            ? `$${p.cashAmount.toFixed(2)} cash + $${(p.totalAmount - p.cashAmount).toFixed(2)} account`
+            : p.paymentMethod === "cash" ? "cash" : "account",
+      },
     });
   }
 
@@ -196,7 +203,7 @@ export async function GET(req: Request) {
     const t = ws.addRow([
       "Week total",
       null,
-      w.paid ? `Paid ${w.paid.paidAt ? dayLabel(w.paid.paidAt) : ""} ($${Math.round(w.paid.amount)})` : "Not paid",
+      w.paid ? `Paid ${w.paid.paidAt ? dayLabel(w.paid.paidAt) : ""} ($${Math.round(w.paid.amount)}, ${w.paid.how})` : "Not paid",
       sum(w.days, (d) => d.sales),
       null,
       ratesSet ? weekTotal : "—",

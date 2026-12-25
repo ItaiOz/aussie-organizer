@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { auth } from "../../../../auth";
 import { prisma } from "@/lib/prisma";
-import { dateOnlyUTC } from "@/lib/format";
+import { dateOnlyUTC, moneyCents } from "@/lib/format";
 import { addDaysUTC } from "@/lib/season";
 import {
   ACCOMMODATION_MAX,
@@ -51,12 +51,19 @@ export async function updateRates(
 }
 
 // Mark a week paid (stores the amounts at that moment) or unpaid (removes the record).
-const PAY_METHODS = ["account", "cash"] as const;
+// "split": part in cash (`cash`), the rest from the account, so the two always add up to the week's pay.
+const PAY_METHODS = ["account", "cash", "split"] as const;
 export type PayMethod = (typeof PAY_METHODS)[number];
 
-export async function setPaid(employeeId: string, weekStart: string, paid: boolean, method: PayMethod = "account") {
+export async function setPaid(
+  employeeId: string,
+  weekStart: string,
+  paid: boolean,
+  method: PayMethod = "account",
+  cash?: number
+) {
   if (!(await canManagePayroll())) return { ok: false, error: "Not allowed" } as const;
-  if (!PAY_METHODS.includes(method)) return { ok: false, error: "Choose Account or Cash" } as const;
+  if (!PAY_METHODS.includes(method)) return { ok: false, error: "Choose Account, Cash or Split" } as const;
   const start = dateOnlyUTC(weekStart);
   if (isNaN(start.getTime()) || start.getUTCDay() !== 1) return { ok: false, error: "Not a valid week" } as const;
   const end = addDaysUTC(start, 6);
@@ -87,6 +94,11 @@ export async function setPaid(employeeId: string, weekStart: string, paid: boole
   if (!work && extraTotal <= 0) return { ok: false, error: "Nothing to pay that week" } as const;
   // Deductions can take a week below $0: nothing to pay, so it can't be marked paid
   if ((pay ?? 0) + extraTotal <= 0) return { ok: false, error: "This week's pay is $0 or less, so there's nothing to pay" } as const;
+  const total = (pay ?? 0) + extraTotal;
+  // Split: the cash part must leave something for the account (otherwise it isn't a split)
+  const cashPart = typeof cash === "number" ? Math.round(cash * 100) / 100 : NaN;
+  if (method === "split" && !(Number.isFinite(cashPart) && cashPart > 0 && cashPart < Math.round(total * 100) / 100))
+    return { ok: false, error: `Cash must be more than $0 and less than ${moneyCents(total)}` } as const;
 
   const amounts = {
     weekEndDate: end,
@@ -96,10 +108,11 @@ export async function setPaid(employeeId: string, weekStart: string, paid: boole
     commissionAmount: parts?.commission ?? 0,
     bonusAmount: extraTotal,
     deductions: accommodationFor(work?.days ?? 0, employee.accommodation),
-    totalAmount: (pay ?? 0) + extraTotal,
+    totalAmount: total,
     status: "paid",
     paidAt: new Date(),
     paymentMethod: method,
+    cashAmount: method === "split" ? cashPart : method === "cash" ? total : 0,
   };
   await prisma.weeklyPayroll.upsert({
     where: { employeeId_weekStartDate: { employeeId, weekStartDate: start } },

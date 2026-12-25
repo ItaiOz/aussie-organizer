@@ -8,6 +8,9 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Date arithmetic on UTC-midnight calendar dates (how sale dates are stored).
 export const addDaysUTC = (d: Date, n: number) => new Date(d.getTime() + n * DAY_MS);
+// Days the centres don't work (Christmas Day, New Year's Day): no sales, reports or attendance expected
+export const isClosedDay = (d: Date) =>
+  (d.getUTCMonth() === 11 && d.getUTCDate() === 25) || (d.getUTCMonth() === 0 && d.getUTCDate() === 1);
 
 export const dayLabel = (d: Date) =>
   d.toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });

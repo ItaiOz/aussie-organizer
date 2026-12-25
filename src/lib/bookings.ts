@@ -1,5 +1,5 @@
 // Booking helpers. A booking runs from its first to its last day (calendar dates, UTC midnight).
-import { addDaysUTC, dayLabel, type Season } from "./season";
+import { addDaysUTC, dayLabel, isClosedDay, type Season } from "./season";
 
 export type Span = { from: Date; to: Date };
 
@@ -7,7 +7,7 @@ export const coversDay = (b: Span, d: Date) => b.from <= d && d <= b.to;
 
 export const bookingLabel = (b: Span) => `${dayLabel(b.from)} – ${dayLabel(b.to)}`;
 
-// Days the centre is booked within the season, from `after` (exclusive) on, skipping Christmas Day
+// Days the centre is booked within the season, from `after` (exclusive) on, skipping Christmas and New Year's Day
 // (centres are closed). Used for the profit calculator's expected sales.
 export function bookedDaysLeft(bookings: Span[], season: Season, after: Date) {
   const days = new Set<string>();
@@ -16,7 +16,7 @@ export function bookedDaysLeft(bookings: Span[], season: Season, after: Date) {
     const to = b.to < season.to ? b.to : season.to;
     for (let d = from; d <= to; d = addDaysUTC(d, 1)) {
       if (d <= after) continue;
-      if (d.getUTCMonth() === 11 && d.getUTCDate() === 25) continue;
+      if (isClosedDay(d)) continue;
       days.add(d.toISOString().slice(0, 10));
     }
   }

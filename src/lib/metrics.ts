@@ -1,4 +1,4 @@
-import { addDaysUTC } from "./season";
+import { addDaysUTC, isClosedDay } from "./season";
 
 // All dates are UTC-midnight calendar dates. `today` comes from businessTodayUTC().
 
@@ -137,7 +137,7 @@ export function sellerMetrics(sales: SellerSale[], today: Date): Record<string, 
 // Daily report check. A centre is expected to report on every day of its bookings. Today only
 // counts as missing from REPORT_DUE_HOUR (Brisbane); before that it's "waiting". A report with $0
 // counts as reported. Bookings that ended before yesterday are skipped; one that ended yesterday
-// stays a day so its last day is checked.
+// stays a day so its last day is checked. Christmas and New Year's Day are never expected (centres are closed).
 export const REPORT_DUE_HOUR = 18;
 
 export type ReportCentre = { id: string; name: string; bookings: { from: Date; to: Date }[]; reported: Set<string> };
@@ -160,7 +160,7 @@ export function reportStatus(centres: ReportCentre[], today: Date, hour: number)
     if (recent.some((b) => b.to < b.from)) out.unchecked.push(c.name);
     const spans = recent.filter((b) => b.to >= b.from);
     if (!spans.length) continue;
-    if (spans.some((b) => b.from <= today && today <= b.to)) {
+    if (!isClosedDay(today) && spans.some((b) => b.from <= today && today <= b.to)) {
       const state = c.reported.has(todayKey) ? "reported" : hour >= REPORT_DUE_HOUR ? "missing" : "waiting";
       out.today.push({ id: c.id, name: c.name, state });
       if (state === "missing") out.missingCount++;
@@ -168,7 +168,7 @@ export function reportStatus(centres: ReportCentre[], today: Date, hour: number)
     const missing = new Set<string>();
     for (const b of spans) {
       const last = b.to < yesterday ? b.to : yesterday;
-      for (let d = b.from; d <= last; d = addDaysUTC(d, 1)) if (!c.reported.has(isoDay(d))) missing.add(isoDay(d));
+      for (let d = b.from; d <= last; d = addDaysUTC(d, 1)) if (!isClosedDay(d) && !c.reported.has(isoDay(d))) missing.add(isoDay(d));
     }
     const dates = [...missing].sort();
     if (dates.length) {
@@ -193,7 +193,7 @@ export type LowWeek = { weekStart: string; worked: number; off: number; current:
 // `periods` (optional) limits each person to their work period: nothing before their start
 // date or after their end date counts (e.g. someone who finished working).
 // `openDays` (optional, yyyy-mm-dd) are the days at least one centre is booked; other days
-// (season over, gaps between bookings) aren't counted at all.
+// (season over, gaps between bookings) aren't counted at all. Christmas and New Year's Day never count.
 export function lowAttendanceWeeks(
   sales: { employeeId: string; date: Date }[],
   today: Date,
@@ -224,7 +224,7 @@ export function lowAttendanceWeeks(
       let worked = 0;
       let counted = 0;
       for (let d = from; d <= to; d = addDaysUTC(d, 1)) {
-        if (openDays && !openDays.has(isoDay(d))) continue;
+        if (isClosedDay(d) || (openDays && !openDays.has(isoDay(d)))) continue;
         counted++;
         if (days.has(isoDay(d))) worked++;
       }

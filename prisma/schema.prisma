@@ -119,7 +119,8 @@ model WeeklyPayroll {
   totalAmount      Float     @default(0) // base + commission + bonus - deductions
   status           String    @default("draft") // draft | paid
   paidAt           DateTime?
-  paymentMethod    String? // cash | bank_transfer | other
+  paymentMethod    String? // account | cash | split (old rows may say bank_transfer or other)
+  cashAmount       Float     @default(0) // split: the part paid in cash; the rest is from the account
   notes            String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
